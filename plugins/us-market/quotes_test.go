@@ -309,3 +309,31 @@ func TestEastmoneyBatchDoesNotProbeVenues(t *testing.T) {
 		t.Fatalf("应只请求腾讯 1 次、东财 1 次：腾讯 %d 东财 %d，返回 %d 只", f.hitsOf("tencent"), f.hitsOf("eastmoney"), len(r.Items))
 	}
 }
+
+// 比对没做成时 1 分钟后重试，不等满 5 分钟。
+func TestCheckRetriesSoonAfterFailure(t *testing.T) {
+	f, s, clock := testService(t, regularNow, nil)
+	f.set("yahoo", http.StatusBadGateway)
+	q := quotesParams{Market: "US", Symbols: []string{"AAPL", "QQQ"}}
+	if _, err := s.quotes(context.Background(), q); err != nil {
+		t.Fatal(err)
+	}
+	f.set("yahoo", 0)
+	clock.add(30 * time.Second)
+	before := f.hitsOf("yahoo")
+	_, _ = s.quotes(context.Background(), q)
+	if f.hitsOf("yahoo") != before {
+		t.Fatal("30 秒内不应重试")
+	}
+	clock.add(31 * time.Second)
+	_, _ = s.quotes(context.Background(), q)
+	if f.hitsOf("yahoo") == before {
+		t.Fatal("失败 1 分钟后应重试比对")
+	}
+	s.mon.mu.Lock()
+	summary := s.mon.summary
+	s.mon.mu.Unlock()
+	if !strings.Contains(summary, "三方比对") {
+		t.Fatalf("重试成功后应有比对结果：%q", summary)
+	}
+}

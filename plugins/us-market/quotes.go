@@ -261,12 +261,14 @@ func (s *service) maybeCheck(ctx context.Context) {
 	if !due {
 		return
 	}
-	defer func() {
-		s.mon.mu.Lock()
-		s.mon.running = false
-		s.mon.mu.Unlock()
-	}()
-	s.checkFreshness(ctx)
+	done := s.checkFreshness(ctx)
+	s.mon.mu.Lock()
+	s.mon.running = false
+	if !done {
+		// 没比成（例如 Yahoo 令牌刚被别的调用用完）：1 分钟后再试，而不是等满一个周期。
+		s.mon.last = s.f.now().Add(min(time.Minute, s.checkEvery) - s.checkEvery)
+	}
+	s.mon.mu.Unlock()
 }
 
 type sample struct {
@@ -275,7 +277,8 @@ type sample struct {
 }
 
 // checkFreshness 并行取三个源的 QQQ 报价与 Yahoo 当天 1 分钟线，估计每个源落后多少秒。
-func (s *service) checkFreshness(ctx context.Context) {
+// 返回 false 表示这次没能比对（数据不够）。
+func (s *service) checkFreshness(ctx context.Context) bool {
 	var (
 		wg      sync.WaitGroup
 		samples = map[string]*sample{srcYahoo: {}, srcTencent: {}, srcEastmoney: {}}
@@ -303,8 +306,8 @@ func (s *service) checkFreshness(ctx context.Context) {
 	wg.Wait()
 	now := s.f.now()
 	if len(bars) == 0 {
-		s.p.Logf("三方比对跳过：Yahoo 1 分钟线取不到")
-		return
+		s.p.Logf("三方比对跳过：Yahoo 1 分钟线取不到，1 分钟后重试")
+		return false
 	}
 	lags := map[string]int{}
 	for src, smp := range samples {
@@ -318,14 +321,14 @@ func (s *service) checkFreshness(ctx context.Context) {
 		}
 		lags[src] = max(lag, 0)
 	}
-	s.updateStates(lags)
+	return s.updateStates(lags)
 }
 
 // updateStates 按“落后另外两家超过 60 秒”更新连续计数。只有一个源有数据时无法比对，不改状态。
-func (s *service) updateStates(lags map[string]int) {
+func (s *service) updateStates(lags map[string]int) bool {
 	if len(lags) < 2 {
 		s.p.Logf("三方比对跳过：只有 %d 个源有数据", len(lags))
-		return
+		return false
 	}
 	s.mon.mu.Lock()
 	defer s.mon.mu.Unlock()
@@ -369,6 +372,7 @@ func (s *service) updateStates(lags map[string]int) {
 	}
 	s.mon.summary = "三方比对（" + refSymbol + "）：" + strings.Join(parts, "，")
 	s.p.Logf("%s", s.mon.summary)
+	return true
 }
 
 // priceLagMin 用 Yahoo 1 分钟线做价格对齐：假设某源落后 L 分钟，比较它的价格与“L 分钟前那根 1 分钟收盘价”，
