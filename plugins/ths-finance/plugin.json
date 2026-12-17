@@ -1,0 +1,45 @@
+{
+  "name": "ths-finance",
+  "kind": "dataset_source",
+  "version": "0.1.0",
+  "protocolVersion": 2,
+  "minHostVersion": "0.1.0",
+  "provides": [
+    "dataset_source",
+    "stock_source"
+  ],
+  "label": "同花顺金融数据",
+  "author": "official",
+  "category": "a_share",
+  "runtime": "binary",
+  "description": "同花顺金融数据 API（需要自己申请 Key）：涨停池、跌停池、炸板池、连板天梯、涨停统计、异动原因、同花顺概念与行业板块、财报与财务指标；另提供全市场日线 Parquet 缓存，只用于交叉核对和补缺。数据由同花顺金融数据 API 提供。",
+  "capabilities": [
+    "datasets",
+    "barsBatch"
+  ],
+  "config": [
+    {
+      "key": "api_key",
+      "label": "API Key",
+      "help": "在 https://fuyao.aicubes.cn/admin/ 用同花顺账号申请。不填时插件不发任何请求，同花顺相关模块整块隐藏",
+      "secret": true
+    },
+    {
+      "key": "rate_per_sec",
+      "label": "每秒请求上限",
+      "help": "全局令牌桶，留空为 2；被限流时自动退避并冷却 10 分钟",
+      "type": "number"
+    },
+    {
+      "key": "bars_cache",
+      "label": "日线缓存（交叉核对用）",
+      "help": "开启后在主程序第一次请求日线时下载全市场 10 年日 K、复权事件和最近 10 日增量（Parquet，体积较大），之后每天收盘后只拉增量。留空为开启",
+      "type": "bool"
+    },
+    {
+      "key": "cache_dir",
+      "label": "缓存目录（可选）",
+      "help": "留空时自动使用 data/plugin-cache/ths-finance/"
+    }
+  ]
+}

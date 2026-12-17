@@ -189,9 +189,10 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          for p in $(echo "$PLUGINS" | jq -r '.[]'); do
+          # Windows runner 上的 jq 输出 CRLF，去掉 \r，否则插件名变成 "hello\r"。
+          for p in $(echo "$PLUGINS" | jq -r '.[]' | tr -d '\r'); do
             go run ./tools/pluginpack -plugin "$p" -targets "$TARGET" -out dist
-            ver=$(jq -r .version "plugins/$p/plugin.json")
+            ver=$(jq -r .version "plugins/$p/plugin.json" | tr -d '\r')
             go run ./tools/smoke -zip "dist/${p}_${ver}_${TARGET/\//_}.zip"
           done
           ls -l dist
