@@ -1,0 +1,31 @@
+{
+  "name": "hello",
+  "kind": "metric_source",
+  "version": "0.1.0",
+  "label": "Hello 示例插件",
+  "author": "official",
+  "category": "custom",
+  "runtime": "binary",
+  "description": "返回固定的假数据，用于联调插件安装、升级、回滚与签名链路；不访问任何外部网络。",
+  "metrics": [
+    {
+      "id": "hello.demo",
+      "name": "Hello 示例指标（假数据）",
+      "unit": "点",
+      "market": "CN",
+      "lagDays": 0,
+      "note": "工作日取值 100 + 当月日期，只用于联调"
+    }
+  ],
+  "capabilities": [
+    "health"
+  ],
+  "config": [
+    {
+      "key": "offset",
+      "label": "取值偏移",
+      "help": "加到每个点上的整数，用于验证配置下发；留空为 0",
+      "type": "number"
+    }
+  ]
+}

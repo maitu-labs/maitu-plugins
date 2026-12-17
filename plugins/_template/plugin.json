@@ -1,0 +1,23 @@
+{
+  "name": "template",
+  "kind": "metric_source",
+  "version": "0.0.1",
+  "label": "插件模板",
+  "author": "official",
+  "category": "custom",
+  "runtime": "binary",
+  "description": "复制本目录开始写新插件：改目录名、name、kind、label 与方法实现。",
+  "metrics": [
+    {
+      "id": "template.demo",
+      "name": "模板指标"
+    }
+  ],
+  "config": [
+    {
+      "key": "api_key",
+      "label": "API Key（示例）",
+      "secret": true
+    }
+  ]
+}
