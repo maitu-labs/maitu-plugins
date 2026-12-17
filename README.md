@@ -5,6 +5,7 @@
 - 官方插件源：`https://mistquay.github.io/market-thermometer-plugins/registry.json`
 - 签名：`https://mistquay.github.io/market-thermometer-plugins/registry.json.minisig`（minisign，Ed25519）
 - 安装包：GitHub Release 资产（tag `<插件名>/vX.Y.Z`）
+- 协议正文：主仓库 [`docs/plugin-protocol.md`](https://github.com/mistquay/market-thermometer/blob/main/docs/plugin-protocol.md)（方法与字段以 Schema 为准）；主人怎么安装、升级、回滚、排障：主仓库 [`docs/deploy.md` 第 9 节](https://github.com/mistquay/market-thermometer/blob/main/docs/deploy.md#9-插件)。插件在主程序“系统 → 插件”页安装，默认什么都不装，没装时相关入口一个都不出现。
 
 ## 目录
 
@@ -71,7 +72,7 @@ minisign.pub         官方插件源公钥（当前是测试密钥，见下文�
 
 | 工作流 | 触发 | 做什么 |
 |---|---|---|
-| `ci.yml` | PR、推 main | gofmt、vet、`go test`（含协议契约测试）；协议 Schema 与主仓库比对哈希（主仓库还没有时跳过）；用临时密钥演练“打包 → 生成索引 → 签名 → minisign 命令行验签”（有口令、无口令两条路径）；按改动路径选插件，在 `linux/amd64`、`linux/arm64`（`ubuntu-24.04-arm` 原生）、`windows/amd64`、`darwin/arm64` 原生 runner 上打包并冒烟 |
+| `ci.yml` | PR、推 main | gofmt、vet、`go test`（含协议契约测试）；`sdk/schema/` 与主仓库 `docs/plugin-protocol/schema/` 的每个 `.json` 逐个比对哈希（改协议时先合主仓库，再把文件原样拷过来）；用临时密钥演练“打包 → 生成索引 → 签名 → minisign 命令行验签”（有口令、无口令两条路径）；按改动路径选插件，在 `linux/amd64`、`linux/arm64`（`ubuntu-24.04-arm` 原生）、`windows/amd64`、`darwin/arm64` 原生 runner 上打包并冒烟 |
 | `release.yml` | 推 tag `<插件名>/vX.Y.Z` | 测试 → 构建 4 个平台 zip（二进制 + plugin.json + LICENSE + README）→ 冒烟 → 上传到同名 GitHub Release（附 SHA256SUMS）。tag 与 `plugin.json` 的版本不一致、或该 Release 已存在时失败 |
 | `pages.yml` | `release` 成功完成后自动；也可手动运行 | `registry-gen` 扫描所有 Release 生成 `registry.json`（每个插件保留最近 5 个版本，`serial` = 线上 serial + 1）→ 用 Secret 里的私钥签名 → 用 minisign 命令行独立验签 → 部署到 GitHub Pages |
 
@@ -89,7 +90,7 @@ git push origin hello/v0.1.1
 
 ### 回滚某个插件
 
-- **主人在主程序里回滚**（推荐）：索引里每个插件保留最近 5 个版本，在“插件与模块”里对该插件选“回滚到 x.y.z”或“安装指定版本”。这一步不需要动本仓库。
+- **主人在主程序里回滚**（推荐）：索引里每个插件保留最近 5 个版本，在主程序“系统 → 插件”页对该插件选“回滚到 vx.y.z”或“安装指定版本”（都要再输一次管理员口令）。这一步不需要动本仓库。
 - **把有问题的版本从官方源下架**：在 GitHub 上把该 Release 改成 *Pre-release*（或删除），然后在 Actions 里手动运行 `pages` 工作流。索引重新生成后不再包含这个版本，`serial` 照常加 1，最新版本自动退回上一个正式版本。不要删除或移动已推送的 tag 去“覆盖”旧版本。
 - 插件不碰主程序的数据库，回滚只换插件版本，不动数据。
 
