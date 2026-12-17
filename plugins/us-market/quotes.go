@@ -15,8 +15,8 @@ import (
 //   - 批量（自选、指数）：腾讯 → 东财 push2delay → Yahoo（逐只，最多 maxYahooFill 只）；
 //   - 单只（看盘页当前那一只）：Yahoo → 东财 → 腾讯。
 //
-// 防止“悄悄变成延迟”：常规时段内每 5 分钟用 QQQ 做一次三方比对（Yahoo 当天 1 分钟线做价格对齐，
-// 腾讯、Yahoo 再看成交时间戳；东财的时间戳是服务器时间，只能靠价格）。某个源连续 3 次落后另外两家超过 1 分钟，
+// 防止“悄悄变成延迟”：常规时段内每 5 分钟用 QQQ、TSLA 做一次三方比对（Yahoo 当天 1 分钟线做价格对齐，
+// 腾讯、Yahoo 再看成交时间戳；东财的时间戳是服务器时间，只能靠价格，行情太平时判断不了就不改计数）。某个源连续 3 次落后另外两家超过 1 分钟，
 // 就标记为“延迟”并降到最后；连续 3 次正常后恢复。被标记的源给出的报价 delayed=true，delaySec 为估计的落后秒数。
 
 const (
@@ -24,7 +24,6 @@ const (
 	srcTencent   = "tencent"
 	srcEastmoney = "eastmoney"
 
-	refSymbol     = "QQQ"
 	maxYahooFill  = 5
 	behindSec     = 60 // 落后另外两家超过这么多秒算一次“落后”
 	behindStreak  = 3
@@ -32,7 +31,11 @@ const (
 	maxAlignLag   = 20  // 价格对齐最多回看的分钟数
 	minNearBp     = 5.0 // 判定落后时，0–1 分钟对齐误差的下限（基点）
 	maxBestBp     = 4.0 // 判定落后时，最优对齐误差的上限（基点）
+	minRangeBp    = 8.0 // 最近 20 分钟波动不到这么多基点时，价格对齐下不了结论
 )
+
+// refSymbols 是三方比对用的参考标的：QQQ 代表大盘，TSLA 波动大，行情平淡时也更容易对齐出结论。
+var refSymbols = []string{"QQQ", "TSLA"}
 
 var sourceLabel = map[string]string{srcYahoo: "Yahoo", srcTencent: "腾讯", srcEastmoney: "东财"}
 
@@ -275,90 +278,134 @@ func (s *service) maybeCheck(ctx context.Context) {
 	s.mon.mu.Unlock()
 }
 
-type sample struct {
-	q  quote
-	ok bool
+// obs 是一个源在一次比对里的结论：lag 为估计的落后秒数；known 为 false 表示这次判断不了
+// （东财只能靠价格，行情太平时落后几分钟的价格和现价几乎一样）。
+type obs struct {
+	lag   int
+	known bool
 }
 
-// checkFreshness 并行取三个源的 QQQ 报价与 Yahoo 当天 1 分钟线，估计每个源落后多少秒。
-// 返回 false 表示这次没能比对（数据不够）。
+// checkFreshness 并行取三个源的参考标的（QQQ、TSLA）报价与 Yahoo 当天 1 分钟线，估计每个源落后多少秒。
+// 腾讯、东财各一次批量请求，Yahoo 每只一次（10 秒缓存）。返回 false 表示这次没能比对（数据不够）。
 func (s *service) checkFreshness(ctx context.Context) bool {
+	type ysample struct {
+		q    quote
+		bars []ohlcv
+	}
 	var (
-		wg      sync.WaitGroup
-		samples = map[string]*sample{srcYahoo: {}, srcTencent: {}, srcEastmoney: {}}
-		bars    []ohlcv
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		yq   = map[string]ysample{}
+		srcQ = map[string]map[string]quote{}
 	)
-	wg.Add(3)
-	go func() {
-		defer wg.Done()
-		q, b, err := s.yahooQuote(ctx, refSymbol, yahooQuoteTTL)
-		if err == nil {
-			qs := s.sim.apply(srcYahoo, map[string]quote{refSymbol: q}, s.f.now())
-			samples[srcYahoo].q, samples[srcYahoo].ok = qs[refSymbol], true
-			bars = b
-		}
-	}()
-	for _, src := range []string{srcTencent, srcEastmoney} {
+	for _, sym := range refSymbols {
+		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			qs, _ := s.fetchQuotes(ctx, src, []string{refSymbol}, false)
-			if q, ok := qs[refSymbol]; ok {
-				samples[src].q, samples[src].ok = q, true
+			q, b, err := s.yahooQuote(ctx, sym, yahooQuoteTTL)
+			if err != nil || len(b) == 0 {
+				return
 			}
+			qs := s.sim.apply(srcYahoo, map[string]quote{sym: q}, s.f.now())
+			mu.Lock()
+			yq[sym] = ysample{q: qs[sym], bars: b}
+			mu.Unlock()
+		}()
+	}
+	for _, src := range []string{srcTencent, srcEastmoney} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			qs, _ := s.fetchQuotes(ctx, src, refSymbols, false)
+			mu.Lock()
+			srcQ[src] = qs
+			mu.Unlock()
 		}()
 	}
 	wg.Wait()
 	now := s.f.now()
-	if len(bars) == 0 {
+	if len(yq) == 0 {
 		s.p.Logf("三方比对跳过：Yahoo 1 分钟线取不到，1 分钟后重试")
 		return false
 	}
-	lags := map[string]int{}
-	for src, smp := range samples {
-		if !smp.ok {
+	srcQ[srcYahoo] = map[string]quote{}
+	for sym, y := range yq {
+		srcQ[srcYahoo][sym] = y.q
+	}
+	all := map[string]obs{}
+	for _, src := range []string{srcYahoo, srcTencent, srcEastmoney} {
+		qs := srcQ[src]
+		if len(qs) == 0 {
 			continue
 		}
-		// 价格对齐和成交时间戳取较大者：腾讯、Yahoo 的时间戳是真实成交时间；东财 f124 是服务器时间，只能靠价格。
-		lag := priceLagMin(bars, smp.q.Price, now) * 60
-		if src != srcEastmoney {
-			lag = max(lag, int(now.Sub(time.UnixMilli(smp.q.TS)).Seconds()))
+		var o obs
+		tsLag := math.MaxInt
+		for sym, q := range qs {
+			if y, ok := yq[sym]; ok {
+				if l, conclusive := priceLagMin(y.bars, q.Price, now); conclusive {
+					o.known = true
+					o.lag = max(o.lag, l*60)
+				}
+			}
+			tsLag = min(tsLag, int(now.Sub(time.UnixMilli(q.TS)).Seconds()))
 		}
-		lags[src] = max(lag, 0)
+		// 腾讯、Yahoo 的时间戳是真实成交时间，总能判断；东财 f124 是服务器时间，只能靠价格。
+		if src != srcEastmoney {
+			o.lag = max(o.lag, tsLag)
+			o.known = true
+		}
+		o.lag = max(o.lag, 0)
+		all[src] = o
 	}
-	return s.updateStates(lags)
+	return s.updateStates(all)
 }
 
-// updateStates 按“落后另外两家超过 60 秒”更新连续计数。只有一个源有数据时无法比对，不改状态。
-func (s *service) updateStates(lags map[string]int) bool {
-	if len(lags) < 2 {
-		s.p.Logf("三方比对跳过：只有 %d 个源有数据", len(lags))
+// updateStates 按“落后另外两家超过 60 秒”更新连续计数。判断不了的源这次不改计数；
+// 能判断的源不到 2 个时无法比对。
+func (s *service) updateStates(all map[string]obs) bool {
+	known := 0
+	for _, o := range all {
+		if o.known {
+			known++
+		}
+	}
+	if known < 2 {
+		s.p.Logf("三方比对跳过：只有 %d 个源能判断", known)
 		return false
 	}
 	s.mon.mu.Lock()
 	defer s.mon.mu.Unlock()
 	var parts []string
 	for _, src := range []string{srcYahoo, srcTencent, srcEastmoney} {
-		lag, ok := lags[src]
-		if !ok {
+		o, ok := all[src]
+		st := s.mon.state(src)
+		mark := ""
+		if st.delayed {
+			mark = "（延迟）"
+		}
+		switch {
+		case !ok:
 			parts = append(parts, sourceLabel[src]+" 无数据")
+			continue
+		case !o.known:
+			parts = append(parts, sourceLabel[src]+" 行情太平无法判断"+mark)
 			continue
 		}
 		minOther := math.MaxInt
-		for o, l := range lags {
-			if o != src {
-				minOther = min(minOther, l)
+		for other, x := range all {
+			if other != src && x.known {
+				minOther = min(minOther, x.lag)
 			}
 		}
-		st := s.mon.state(src)
-		st.seen, st.lastLag = true, lag
-		if lag-minOther > behindSec {
+		st.seen, st.lastLag = true, o.lag
+		if o.lag-minOther > behindSec {
 			st.behind++
 			st.ok = 0
 			if st.behind >= behindStreak {
 				if !st.delayed {
-					s.p.Logf("%s 连续 %d 次落后其他源超过 %d 秒（约 %d 秒），标记为延迟并降为备用", sourceLabel[src], st.behind, behindSec, lag)
+					s.p.Logf("%s 连续 %d 次落后其他源超过 %d 秒（约 %d 秒），标记为延迟并降为备用", sourceLabel[src], st.behind, behindSec, o.lag)
 				}
-				st.delayed, st.lagSec = true, lag
+				st.delayed, st.lagSec = true, o.lag
 			}
 		} else {
 			st.ok++
@@ -368,24 +415,25 @@ func (s *service) updateStates(lags map[string]int) bool {
 				s.p.Logf("%s 连续 %d 次与其他源一致，恢复正常", sourceLabel[src], st.ok)
 			}
 		}
-		mark := ""
+		mark = ""
 		if st.delayed {
 			mark = "（延迟）"
 		}
-		parts = append(parts, fmt.Sprintf("%s %d 秒%s", sourceLabel[src], lag, mark))
+		parts = append(parts, fmt.Sprintf("%s %d 秒%s", sourceLabel[src], o.lag, mark))
 	}
-	s.mon.summary = "三方比对（" + refSymbol + "）：" + strings.Join(parts, "，")
+	s.mon.summary = "三方比对（" + strings.Join(refSymbols, "、") + "）：" + strings.Join(parts, "，")
 	s.p.Logf("%s", s.mon.summary)
 	return true
 }
 
 // priceLagMin 用 Yahoo 1 分钟线做价格对齐：假设某源落后 L 分钟，比较它的价格与“L 分钟前那根 1 分钟收盘价”，
-// 取误差最小的 L。单次对齐受噪声影响大（盘中实测：0 分钟滞后时误差中位 1–2 个基点，横盘时几分钟前的价格
-// 也可能碰巧更接近），所以只有“落后 ≥2 分钟”的匹配明显好于“0–1 分钟”才算落后：0–1 分钟的误差至少 minNearBp，
-// 且最优误差不到它的三分之一、本身不超过 maxBestBp。再加上连续 3 次才标记，偶发误判不会触发降级。
-func priceLagMin(bars []ohlcv, price float64, now time.Time) int {
+// 取误差最小的 L。第二个返回值表示能不能下结论：最近 20 分钟的收盘价波动不到 minRangeBp 时，落后几分钟的价格和现价
+// 分不出来，返回 false。能下结论时，只有“落后 ≥2 分钟”的匹配明显好于“0–1 分钟”才算落后（盘中实测：0 分钟滞后时
+// 误差中位 1–2 个基点）：0–1 分钟的误差至少 minNearBp，且最优误差不到它的三分之一、本身不超过 maxBestBp。
+// 再加上连续 3 次才标记，偶发误判不会触发降级。
+func priceLagMin(bars []ohlcv, price float64, now time.Time) (int, bool) {
 	if len(bars) == 0 || !(price > 0) {
-		return 0
+		return 0, false
 	}
 	cur := now.Unix() / 60 * 60
 	closeAt := func(t int64) (float64, bool) {
@@ -397,15 +445,17 @@ func priceLagMin(bars []ohlcv, price float64, now time.Time) int {
 		return bars[i-1].C, true
 	}
 	errs := make([]float64, 0, maxAlignLag+1)
+	lo, hi := math.Inf(1), math.Inf(-1)
 	for l := 0; l <= maxAlignLag; l++ {
 		c, ok := closeAt(cur - int64(l)*60)
 		if !ok {
 			break
 		}
+		lo, hi = min(lo, c), max(hi, c)
 		errs = append(errs, math.Abs(price-c)/c*1e4)
 	}
-	if len(errs) < 3 {
-		return 0
+	if len(errs) < 3 || (hi-lo)/lo*1e4 < minRangeBp {
+		return 0, false
 	}
 	best := 0
 	for l, e := range errs {
@@ -415,9 +465,9 @@ func priceLagMin(bars []ohlcv, price float64, now time.Time) int {
 	}
 	near := min(errs[0], errs[1])
 	if best >= 2 && near >= minNearBp && errs[best] <= near/3 && errs[best] <= maxBestBp {
-		return best
+		return best, true
 	}
-	return 0
+	return 0, true
 }
 
 // ---- 测试用的延迟模拟（US_MARKET_TEST_LAG=tencent:600）----

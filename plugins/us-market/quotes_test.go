@@ -280,8 +280,8 @@ func TestPriceLagMinIgnoresNoise(t *testing.T) {
 		bars = append(bars, ohlcv{T: now.Add(-time.Duration(i)*time.Minute).Unix() / 60 * 60, C: c})
 	}
 	for _, p := range []float64{660, 660.05, 660.1, 659.9} {
-		if l := priceLagMin(bars, p, now); l != 0 {
-			t.Errorf("横盘时价格 %v 不应判为落后：%d 分钟", p, l)
+		if l, conclusive := priceLagMin(bars, p, now); l != 0 || conclusive {
+			t.Errorf("横盘时价格 %v 应判断不了（不是“正常”）：%d 分钟 %v", p, l, conclusive)
 		}
 	}
 	// 稳步上涨时，10 分钟前的价格应被识别。
@@ -289,11 +289,43 @@ func TestPriceLagMinIgnoresNoise(t *testing.T) {
 	for i := 30; i >= 0; i-- {
 		bars = append(bars, ohlcv{T: now.Add(-time.Duration(i)*time.Minute).Unix() / 60 * 60, C: 600 + float64(30-i)*0.2})
 	}
-	if l := priceLagMin(bars, 600+20*0.2, now); l != 10 {
-		t.Errorf("应识别为落后 10 分钟：%d", l)
+	if l, ok := priceLagMin(bars, 600+20*0.2, now); l != 10 || !ok {
+		t.Errorf("应识别为落后 10 分钟：%d %v", l, ok)
 	}
-	if l := priceLagMin(nil, 600, now); l != 0 {
-		t.Errorf("没有分钟线时不判断：%d", l)
+	if l, ok := priceLagMin(bars, 600+30*0.2, now); l != 0 || !ok {
+		t.Errorf("现价应判为不落后：%d %v", l, ok)
+	}
+	if l, ok := priceLagMin(nil, 600, now); l != 0 || ok {
+		t.Errorf("没有分钟线时不判断：%d %v", l, ok)
+	}
+}
+
+// 东财只能靠价格：行情太平、判断不了的轮次不能把“落后”的连续计数清零。
+func TestInconclusiveRoundsKeepStreak(t *testing.T) {
+	_, s, _ := testService(t, regularNow, nil)
+	behind := map[string]obs{srcYahoo: {lag: 2, known: true}, srcTencent: {lag: 15, known: true}, srcEastmoney: {lag: 540, known: true}}
+	flat := map[string]obs{srcYahoo: {lag: 2, known: true}, srcTencent: {lag: 15, known: true}, srcEastmoney: {known: false}}
+	for i, round := range []map[string]obs{behind, flat, behind, flat, flat} {
+		if !s.updateStates(round) {
+			t.Fatalf("第 %d 轮有两个源能判断，应完成比对", i+1)
+		}
+	}
+	if d, _ := s.mon.delay(srcEastmoney); d {
+		t.Fatal("只有 2 次能判断为落后，还不应标记")
+	}
+	s.updateStates(behind)
+	if d, sec := s.mon.delay(srcEastmoney); !d || sec != 540 {
+		t.Fatalf("第 3 次能判断为落后时应标记：%v %d", d, sec)
+	}
+	if !strings.Contains(s.mon.summary, "QQQ、TSLA") {
+		t.Fatalf("比对说明应写参考标的：%s", s.mon.summary)
+	}
+	s.updateStates(flat)
+	if !strings.Contains(s.mon.summary, "东财 行情太平无法判断（延迟）") {
+		t.Fatalf("判断不了时应保留延迟标记并说明：%s", s.mon.summary)
+	}
+	if s.updateStates(map[string]obs{srcYahoo: {lag: 2, known: true}, srcEastmoney: {known: false}}) {
+		t.Fatal("能判断的源不到 2 个时不算完成比对")
 	}
 }
 
