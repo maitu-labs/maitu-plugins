@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/mistquay/market-thermometer/main/docs/plugin-protocol/schema/news_source.schema.json",
+  "title": "news_source：外部新闻源",
+  "description": "宿主把条目当不可信内容处理：source 一律改写为插件名，标题与正文截断，url 只放行 http/https，单次最多 500 条。新闻源名要写进设置的 news.sources 才会被轮询。",
+  "$defs": {
+    "news.fetch.params": {
+      "type": "object",
+      "properties": {
+        "cursor": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "examples": [
+        {},
+        {
+          "cursor": "1797500000000"
+        }
+      ]
+    },
+    "news.fetch.result": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "ts": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Unix 毫秒（UTC）"
+              },
+              "title": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "content": {
+                "type": "string",
+                "maxLength": 5000
+              },
+              "url": {
+                "type": "string"
+              },
+              "codes": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[0-9]{6}$"
+                },
+                "maxItems": 50
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 40
+                },
+                "maxItems": 20
+              },
+              "importance": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5
+              },
+              "market": {
+                "type": "string",
+                "maxLength": 8
+              }
+            },
+            "required": [
+              "id",
+              "ts"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 500
+        },
+        "nextCursor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "items": [
+            {
+              "id": "demo-1",
+              "ts": 1797500000000,
+              "title": "示例快讯",
+              "content": "正文",
+              "url": "https://example.com/news/1",
+              "codes": [
+                "600519"
+              ],
+              "tags": [
+                "白酒"
+              ],
+              "importance": 1,
+              "market": "CN"
+            }
+          ],
+          "nextCursor": "1797500000000"
+        }
+      ]
+    }
+  }
+}

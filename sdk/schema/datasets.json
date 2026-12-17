@@ -1,0 +1,449 @@
+{
+  "datasets": [
+    {
+      "id": "cn.anomaly_reason",
+      "label": "异动原因",
+      "market": "CN",
+      "maxRows": 5000,
+      "fields": [
+        {
+          "name": "date",
+          "type": "date",
+          "required": true,
+          "label": "交易日"
+        },
+        {
+          "name": "code",
+          "type": "code6",
+          "required": true,
+          "label": "代码"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "maxLen": 40,
+          "label": "名称"
+        },
+        {
+          "name": "time",
+          "type": "time",
+          "label": "异动时间"
+        },
+        {
+          "name": "tag",
+          "type": "string",
+          "maxLen": 40,
+          "label": "异动类型"
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "required": true,
+          "maxLen": 2000,
+          "label": "原因"
+        }
+      ]
+    },
+    {
+      "id": "cn.board_list",
+      "label": "板块列表",
+      "market": "CN",
+      "maxRows": 5000,
+      "fields": [
+        {
+          "name": "boardId",
+          "type": "string",
+          "required": true,
+          "maxLen": 40,
+          "label": "板块代码"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "maxLen": 60,
+          "label": "板块名称"
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "maxLen": 20,
+          "label": "类别（concept / industry / region / style）"
+        }
+      ]
+    },
+    {
+      "id": "cn.board_members",
+      "label": "板块成分",
+      "market": "CN",
+      "maxRows": 20000,
+      "fields": [
+        {
+          "name": "boardId",
+          "type": "string",
+          "required": true,
+          "maxLen": 40,
+          "label": "板块代码"
+        },
+        {
+          "name": "code",
+          "type": "code6",
+          "required": true,
+          "label": "代码"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "maxLen": 40,
+          "label": "名称"
+        }
+      ]
+    },
+    {
+      "id": "cn.limit_break_pool",
+      "label": "炸板池",
+      "market": "CN",
+      "maxRows": 2000,
+      "fields": [
+        {
+          "name": "date",
+          "type": "date",
+          "required": true,
+          "label": "交易日"
+        },
+        {
+          "name": "code",
+          "type": "code6",
+          "required": true,
+          "label": "代码"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "maxLen": 40,
+          "label": "名称"
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "maxLen": 500,
+          "label": "原因"
+        },
+        {
+          "name": "firstTime",
+          "type": "time",
+          "label": "首次封板时间"
+        },
+        {
+          "name": "lastTime",
+          "type": "time",
+          "label": "最后封板时间"
+        },
+        {
+          "name": "sealAmount",
+          "type": "number",
+          "label": "封单额（元）"
+        },
+        {
+          "name": "boardText",
+          "type": "string",
+          "maxLen": 20,
+          "label": "几天几板"
+        },
+        {
+          "name": "boardCount",
+          "type": "int",
+          "label": "连板数"
+        },
+        {
+          "name": "openCount",
+          "type": "int",
+          "label": "开板次数"
+        },
+        {
+          "name": "changePct",
+          "type": "number",
+          "label": "涨跌幅（%）"
+        },
+        {
+          "name": "price",
+          "type": "number",
+          "label": "最新价"
+        },
+        {
+          "name": "amount",
+          "type": "number",
+          "label": "成交额（元）"
+        },
+        {
+          "name": "turnover",
+          "type": "number",
+          "label": "换手率（%）"
+        },
+        {
+          "name": "floatMv",
+          "type": "number",
+          "label": "流通市值（元）"
+        }
+      ]
+    },
+    {
+      "id": "cn.limit_down_pool",
+      "label": "跌停池",
+      "market": "CN",
+      "maxRows": 2000,
+      "fields": [
+        {
+          "name": "date",
+          "type": "date",
+          "required": true,
+          "label": "交易日"
+        },
+        {
+          "name": "code",
+          "type": "code6",
+          "required": true,
+          "label": "代码"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "maxLen": 40,
+          "label": "名称"
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "maxLen": 500,
+          "label": "原因"
+        },
+        {
+          "name": "firstTime",
+          "type": "time",
+          "label": "首次封板时间"
+        },
+        {
+          "name": "lastTime",
+          "type": "time",
+          "label": "最后封板时间"
+        },
+        {
+          "name": "sealAmount",
+          "type": "number",
+          "label": "封单额（元）"
+        },
+        {
+          "name": "boardText",
+          "type": "string",
+          "maxLen": 20,
+          "label": "几天几板"
+        },
+        {
+          "name": "boardCount",
+          "type": "int",
+          "label": "连板数"
+        },
+        {
+          "name": "openCount",
+          "type": "int",
+          "label": "开板次数"
+        },
+        {
+          "name": "changePct",
+          "type": "number",
+          "label": "涨跌幅（%）"
+        },
+        {
+          "name": "price",
+          "type": "number",
+          "label": "最新价"
+        },
+        {
+          "name": "amount",
+          "type": "number",
+          "label": "成交额（元）"
+        },
+        {
+          "name": "turnover",
+          "type": "number",
+          "label": "换手率（%）"
+        },
+        {
+          "name": "floatMv",
+          "type": "number",
+          "label": "流通市值（元）"
+        }
+      ]
+    },
+    {
+      "id": "cn.limit_ladder",
+      "label": "连板天梯",
+      "market": "CN",
+      "maxRows": 2000,
+      "fields": [
+        {
+          "name": "date",
+          "type": "date",
+          "required": true,
+          "label": "交易日"
+        },
+        {
+          "name": "boardCount",
+          "type": "int",
+          "required": true,
+          "label": "连板数"
+        },
+        {
+          "name": "code",
+          "type": "code6",
+          "required": true,
+          "label": "代码"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "maxLen": 40,
+          "label": "名称"
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "maxLen": 500,
+          "label": "原因"
+        }
+      ]
+    },
+    {
+      "id": "cn.limit_stats",
+      "label": "涨停强度与晋级统计",
+      "market": "CN",
+      "maxRows": 400,
+      "fields": [
+        {
+          "name": "date",
+          "type": "date",
+          "required": true,
+          "label": "交易日"
+        },
+        {
+          "name": "limitUp",
+          "type": "int",
+          "label": "涨停数"
+        },
+        {
+          "name": "limitDown",
+          "type": "int",
+          "label": "跌停数"
+        },
+        {
+          "name": "limitBreak",
+          "type": "int",
+          "label": "炸板数"
+        },
+        {
+          "name": "sealRate",
+          "type": "number",
+          "label": "封板率（0–1）"
+        },
+        {
+          "name": "promotionRate",
+          "type": "number",
+          "label": "连板晋级率（0–1）"
+        },
+        {
+          "name": "maxBoard",
+          "type": "int",
+          "label": "最高连板"
+        }
+      ]
+    },
+    {
+      "id": "cn.limit_up_pool",
+      "label": "涨停池",
+      "market": "CN",
+      "maxRows": 2000,
+      "fields": [
+        {
+          "name": "date",
+          "type": "date",
+          "required": true,
+          "label": "交易日"
+        },
+        {
+          "name": "code",
+          "type": "code6",
+          "required": true,
+          "label": "代码"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "maxLen": 40,
+          "label": "名称"
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "maxLen": 500,
+          "label": "原因"
+        },
+        {
+          "name": "firstTime",
+          "type": "time",
+          "label": "首次封板时间"
+        },
+        {
+          "name": "lastTime",
+          "type": "time",
+          "label": "最后封板时间"
+        },
+        {
+          "name": "sealAmount",
+          "type": "number",
+          "label": "封单额（元）"
+        },
+        {
+          "name": "boardText",
+          "type": "string",
+          "maxLen": 20,
+          "label": "几天几板"
+        },
+        {
+          "name": "boardCount",
+          "type": "int",
+          "label": "连板数"
+        },
+        {
+          "name": "openCount",
+          "type": "int",
+          "label": "开板次数"
+        },
+        {
+          "name": "changePct",
+          "type": "number",
+          "label": "涨跌幅（%）"
+        },
+        {
+          "name": "price",
+          "type": "number",
+          "label": "最新价"
+        },
+        {
+          "name": "amount",
+          "type": "number",
+          "label": "成交额（元）"
+        },
+        {
+          "name": "turnover",
+          "type": "number",
+          "label": "换手率（%）"
+        },
+        {
+          "name": "floatMv",
+          "type": "number",
+          "label": "流通市值（元）"
+        }
+      ]
+    }
+  ]
+}

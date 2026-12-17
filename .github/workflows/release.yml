@@ -1,0 +1,69 @@
+name: release
+
+# 推 tag <插件名>/vX.Y.Z 后：构建 4 个平台、冒烟、上传到同名 GitHub Release。
+# 完成后 pages.yml 通过 workflow_run 自动重新生成并签名 registry.json。
+on:
+  push:
+    tags:
+      - "*/v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CGO_ENABLED: "0"
+
+jobs:
+  release:
+    name: 发布 ${{ github.ref_name }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: 解析 tag
+        id: tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! [[ "$TAG" =~ ^([a-z0-9_-]{1,40})/v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::tag 必须是 <插件名>/vX.Y.Z，实际 $TAG"; exit 1
+          fi
+          name="${BASH_REMATCH[1]}"; ver="${BASH_REMATCH[2]}"
+          [ -d "plugins/$name" ] || { echo "::error::没有插件目录 plugins/$name"; exit 1; }
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+      - name: 测试
+        run: go test -count=1 ./sdk/... ./internal/... "./plugins/${{ steps.tag.outputs.name }}"
+      - name: 构建 4 个平台（CGO_ENABLED=0 -trimpath，tag 与 plugin.json 不一致会失败）
+        run: go run ./tools/pluginpack -plugin "${{ steps.tag.outputs.name }}" -tag "${{ github.ref_name }}" -out dist
+      - name: 冒烟（linux/amd64）
+        run: go run ./tools/smoke -zip "dist/${{ steps.tag.outputs.name }}_${{ steps.tag.outputs.version }}_linux_amd64.zip"
+      - name: 上传到 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          NAME: ${{ steps.tag.outputs.name }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Release $TAG 已存在。已发布的版本不能覆盖，请改 plugin.json 的版本号后打新 tag"; exit 1
+          fi
+          {
+            echo "插件 \`$NAME\` v$VERSION，由 CI 用 \`CGO_ENABLED=0 -trimpath\` 静态编译。"
+            echo
+            echo "安装包 SHA256："
+            echo
+            echo '```'
+            cat dist/SHA256SUMS
+            echo '```'
+            echo
+            echo "官方插件源会在几分钟内由 pages 工作流更新并签名：https://mistquay.github.io/market-thermometer-plugins/registry.json"
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" dist/*.zip dist/SHA256SUMS --verify-tag --title "$NAME v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"

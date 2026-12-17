@@ -1,0 +1,202 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CGO_ENABLED: "0"
+
+jobs:
+  changes:
+    name: 选择要构建的插件
+    runs-on: ubuntu-24.04
+    outputs:
+      plugins: ${{ steps.pick.outputs.plugins }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: pick
+        name: 按改动路径选插件
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          all=$(find plugins -mindepth 1 -maxdepth 1 -type d ! -name '_*' -printf '%f\n' | sort)
+          if [ -z "${BASE_SHA}" ] || ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || [ "${BASE_SHA}" = "0000000000000000000000000000000000000000" ]; then
+            picked="$all"
+          else
+            changed=$(git diff --name-only "${BASE_SHA}...HEAD")
+            if echo "$changed" | grep -qvE '^(plugins/|.*\.md$)'; then
+              picked="$all"   # SDK、工具、go.mod、workflow 改动影响所有插件
+            else
+              picked=$(echo "$changed" | sed -n 's#^plugins/\([^/_][^/]*\)/.*#\1#p' | sort -u | while read -r p; do [ -d "plugins/$p" ] && echo "$p"; done)
+            fi
+          fi
+          json=$(printf '%s\n' $picked | jq -R . | jq -sc 'map(select(length>0))')
+          echo "plugins=$json" >> "$GITHUB_OUTPUT"
+          echo "构建插件：$json"
+
+  check:
+    name: gofmt / vet / test / 契约
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then echo "以下文件需要 gofmt："; echo "$out"; exit 1; fi
+      - name: go vet
+        run: go vet ./... ./plugins/_template
+      - name: 编译模板
+        run: go build -o /dev/null ./plugins/_template
+      - name: go test（CGO_ENABLED=0，含协议契约测试）
+        run: go test -count=1 ./... ./plugins/_template
+      - name: 协议 Schema 与主仓库一致
+        run: |
+          # 主仓库 main 上有 docs/plugin-protocol/schema/ 时逐个比对哈希；还没有（P1 未合入）时跳过。
+          api="https://api.github.com/repos/mistquay/market-thermometer/contents/docs/plugin-protocol/schema?ref=main"
+          code=$(curl -sS -o /tmp/schema-list.json -w '%{http_code}' -H "Authorization: Bearer ${{ github.token }}" "$api")
+          if [ "$code" = "404" ]; then
+            echo "::notice::主仓库 main 还没有协议 Schema，跳过比对"
+            exit 0
+          fi
+          [ "$code" = "200" ] || { echo "读取主仓库 Schema 列表失败：HTTP $code"; exit 1; }
+          fail=0
+          for name in $(jq -r '.[] | select(.name | endswith(".json")) | .name' /tmp/schema-list.json); do
+            url=$(jq -r --arg n "$name" '.[] | select(.name == $n) | .download_url' /tmp/schema-list.json)
+            want=$(curl -fsSL "$url" | sha256sum | cut -d' ' -f1)
+            if [ ! -f "sdk/schema/$name" ]; then
+              echo "::error::sdk/schema 缺少主仓库的 $name"; fail=1; continue
+            fi
+            have=$(sha256sum "sdk/schema/$name" | cut -d' ' -f1)
+            if [ "$want" != "$have" ]; then
+              echo "::error::sdk/schema/$name 与主仓库不一致，请从主仓库原样拷贝"; fail=1
+            else
+              echo "一致：$name"
+            fi
+          done
+          exit $fail
+
+  signing:
+    name: 签名链路演练（临时密钥）
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: 安装 minisign 命令行（Ubuntu 官方源，Ed25519）
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq minisign && minisign -v
+      - name: 打包全部插件并生成索引
+        run: |
+          for p in $(find plugins -mindepth 1 -maxdepth 1 -type d ! -name '_*' -printf '%f\n'); do
+            go run ./tools/pluginpack -plugin "$p" -out dist
+          done
+          go run ./tools/registry-gen -local-dir dist -local-base-url https://example.invalid/download -serial 1 -out dist/registry.json
+      - name: 有口令的临时密钥：mtsign 签名，minisign 验签
+        env:
+          DRILL_PASSWORD: drill-only-password
+        run: |
+          set -euo pipefail
+          k="$RUNNER_TEMP/enc"; mkdir -p "$k"
+          go run ./tools/mtsign keygen -secret-out "$k/key" -pubkey-out "$k/pub" -password-env DRILL_PASSWORD
+          MT_PLUGIN_MINISIGN_KEY="$(cat "$k/key")" MT_PLUGIN_MINISIGN_PASSWORD="$DRILL_PASSWORD" \
+            go run ./tools/mtsign sign -pubkey "$k/pub" -t "serial:1 drill" dist/registry.json
+          minisign -V -p "$k/pub" -m dist/registry.json
+          # 断言是 Ed25519 预哈希（ED）的 .minisig
+          sed -n 2p dist/registry.json.minisig | base64 -d | head -c 2 | grep -qx 'ED'
+          go run ./tools/mtsign verify -pubkey "$k/pub" dist/registry.json
+          # 篡改后必须验不过
+          cp dist/registry.json "$RUNNER_TEMP/tampered.json"; echo ' ' >> "$RUNNER_TEMP/tampered.json"
+          if minisign -V -p "$k/pub" -m "$RUNNER_TEMP/tampered.json" -x dist/registry.json.minisig; then echo "篡改未被发现"; exit 1; fi
+      - name: 无口令的临时密钥：minisign 用 Go 生成的私钥签名，mtsign 验签
+        run: |
+          set -euo pipefail
+          k="$RUNNER_TEMP/plain"; mkdir -p "$k"
+          go run ./tools/mtsign keygen -secret-out "$k/key" -pubkey-out "$k/pub"
+          minisign -S -s "$k/key" -m dist/registry.json -x "$RUNNER_TEMP/plain.minisig" -t "serial:1 drill-plain"
+          go run ./tools/mtsign verify -pubkey "$k/pub" -x "$RUNNER_TEMP/plain.minisig" dist/registry.json
+      - name: 清理临时密钥
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/enc" "$RUNNER_TEMP/plain"
+
+  signing-key:
+    name: 正式签名密钥自检
+    # 只在本仓库的 PR 和 main 上运行（fork 拿不到 Secret）。只签一段固定文本、不上传任何产物，
+    # 用来提前发现“Secret 里的私钥、口令与仓库的 minisign.pub 不是一对”（例如换钥只换了一半）。
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: 安装 minisign 命令行
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+      - name: 用 Secret 签一段固定文本并独立验签
+        env:
+          MT_PLUGIN_MINISIGN_KEY: ${{ secrets.MT_PLUGIN_MINISIGN_KEY }}
+          MT_PLUGIN_MINISIGN_PASSWORD: ${{ secrets.MT_PLUGIN_MINISIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$MT_PLUGIN_MINISIGN_KEY" ]; then echo "::error::仓库没有配置 MT_PLUGIN_MINISIGN_KEY"; exit 1; fi
+          f="$RUNNER_TEMP/key-check.txt"
+          echo "market-thermometer-plugins signing key self-check" > "$f"
+          go run ./tools/mtsign sign -pubkey minisign.pub -t "key self-check" "$f"
+          minisign -V -p minisign.pub -m "$f"
+          rm -f "$f" "$f.minisig"
+
+  build:
+    name: 构建 ${{ matrix.target }}
+    needs: changes
+    if: needs.changes.outputs.plugins != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux/amd64
+            runner: ubuntu-24.04
+          - target: linux/arm64
+            runner: ubuntu-24.04-arm
+          - target: windows/amd64
+            runner: windows-2025
+          - target: darwin/arm64
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: 打包并在本平台冒烟（initialize / health.check / shutdown）
+        env:
+          PLUGINS: ${{ needs.changes.outputs.plugins }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          for p in $(echo "$PLUGINS" | jq -r '.[]'); do
+            go run ./tools/pluginpack -plugin "$p" -targets "$TARGET" -out dist
+            ver=$(jq -r .version "plugins/$p/plugin.json")
+            go run ./tools/smoke -zip "dist/${p}_${ver}_${TARGET/\//_}.zip"
+          done
+          ls -l dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: plugins-${{ strategy.job-index }}
+          path: dist/*.zip
+          retention-days: 7

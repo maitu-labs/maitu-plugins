@@ -1,0 +1,70 @@
+name: pages
+
+# 生成、签名并部署官方插件源 registry.json。
+# 触发：release.yml 成功完成后（workflow_run，在 main 上运行），或手动（下架某个版本后重新生成）。
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  CGO_ENABLED: "0"
+  SITE_URL: https://mistquay.github.io/market-thermometer-plugins
+
+jobs:
+  build:
+    name: 生成并签名 registry.json
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: 安装 minisign 命令行（Ubuntu 官方源，用于独立验签）
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq minisign && minisign -v
+      - name: 从 Release 生成索引（serial = 线上 serial + 1）
+        id: gen
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: go run ./tools/registry-gen -repo "${{ github.repository }}" -previous "$SITE_URL/registry.json" -out site/registry.json
+      - name: 签名（私钥只从 Secret 读进内存）
+        env:
+          MT_PLUGIN_MINISIGN_KEY: ${{ secrets.MT_PLUGIN_MINISIGN_KEY }}
+          MT_PLUGIN_MINISIGN_PASSWORD: ${{ secrets.MT_PLUGIN_MINISIGN_PASSWORD }}
+          TRUSTED_COMMENT: ${{ steps.gen.outputs.trusted_comment }}
+        run: go run ./tools/mtsign sign -pubkey minisign.pub -t "$TRUSTED_COMMENT" site/registry.json
+      - name: 用 minisign 命令行独立验签
+        run: |
+          set -euo pipefail
+          minisign -V -p minisign.pub -m site/registry.json
+          sed -n 2p site/registry.json.minisig | base64 -d | head -c 2 | grep -qx 'ED'
+          cp minisign.pub site/minisign.pub
+          ls -l site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    name: 部署到 GitHub Pages
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5
