@@ -1,0 +1,378 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"time"
+
+	"github.com/mistquay/market-thermometer-plugins/sdk/go/mtplugin"
+)
+
+// 日 K：Yahoo（带拆股分红事件，可自己复权）→ 腾讯（不复权）→ 东财 push2his（不复权，熔断）。
+// 分钟 K：Yahoo → 东财 push2his。日期一律是美东当地日期，分钟 K 时间是该根开始时刻的 Unix 毫秒。
+
+const (
+	maxDailyBars    = 20000
+	maxIntradayBars = 50000
+	maxCalendarDays = 1200
+)
+
+type dailyBar struct {
+	Date   string  `json:"date"`
+	O      float64 `json:"o"`
+	H      float64 `json:"h"`
+	L      float64 `json:"l"`
+	C      float64 `json:"c"`
+	V      float64 `json:"v"`
+	Amount float64 `json:"amount,omitempty"`
+}
+
+type intradayBar struct {
+	T      int64   `json:"t"`
+	O      float64 `json:"o"`
+	H      float64 `json:"h"`
+	L      float64 `json:"l"`
+	C      float64 `json:"c"`
+	V      float64 `json:"v"`
+	Amount float64 `json:"amount,omitempty"`
+}
+
+type dailyParams struct {
+	Market string `json:"market"`
+	Symbol string `json:"symbol"`
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Adjust string `json:"adjust"`
+}
+
+type dailyResult struct {
+	Bars []dailyBar `json:"bars"`
+}
+
+func (s *service) daily(ctx context.Context, req dailyParams) (dailyResult, error) {
+	if err := checkMarket(req.Market); err != nil {
+		return dailyResult{}, err
+	}
+	sym := normalizeSymbol(req.Symbol)
+	if sym == "" || !validDate(req.From) || !validDate(req.To) || req.From > req.To {
+		return dailyResult{}, invalid("日线请求参数不合法")
+	}
+	adjust := req.Adjust
+	switch adjust {
+	case "", "none":
+		adjust = "none"
+	case "forward":
+	case "backward":
+		return dailyResult{}, mtplugin.NewError(mtplugin.CodeUnsupported, "美股日线暂不支持后复权，请用不复权或前复权", nil)
+	default:
+		return dailyResult{}, invalid("adjust 只能是 none、forward、backward")
+	}
+	ctx = patient(ctx)
+	bars, err := s.yahooDaily(ctx, sym, req.From, req.To, adjust)
+	if err != nil && adjust == "none" {
+		s.p.Logf("Yahoo 日线失败，改用腾讯：%v", err)
+		var e2 error
+		if bars, e2 = s.tencentDaily(ctx, sym, req.From, req.To); e2 != nil || len(bars) == 0 {
+			s.p.Logf("腾讯日线失败，改用东财：%v", e2)
+			var e3 error
+			if bars, e3 = s.emDaily(ctx, sym, req.From, req.To); e3 != nil {
+				return dailyResult{}, asRPCError("美股日线", fmt.Errorf("Yahoo：%v；腾讯：%v；东财：%v", err, e2, e3))
+			}
+		}
+	} else if err != nil {
+		return dailyResult{}, asRPCError("美股前复权日线（只有 Yahoo 提供）", err)
+	}
+	return dailyResult{Bars: cleanDaily(bars)}, nil
+}
+
+// cleanDaily 去掉不合法的、按日期排序并去重（同一天保留后来的那根），条数不超过上限（保留最近的）。
+func cleanDaily(in []dailyBar) []dailyBar {
+	by := map[string]dailyBar{}
+	for _, b := range in {
+		if !(b.O > 0 && b.H > 0 && b.L > 0 && b.C > 0) || b.V < 0 || b.Amount < 0 {
+			continue
+		}
+		b.H = max(b.H, b.O, b.C)
+		b.L = min(b.L, b.O, b.C)
+		by[b.Date] = b
+	}
+	out := make([]dailyBar, 0, len(by))
+	for _, b := range by {
+		out = append(out, b)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Date < out[j].Date })
+	if len(out) > maxDailyBars {
+		out = out[len(out)-maxDailyBars:]
+	}
+	return out
+}
+
+// yahooDaily 取日线。Yahoo 的开高低收与量已按拆股调整：不复权时按“该日之后的拆股”乘回去，
+// 所以请求一直取到今天（拆股可能发生在 to 之后）。前复权用 adjclose / close 缩放开高低收。
+func (s *service) yahooDaily(ctx context.Context, sym, from, to, adjust string) ([]dailyBar, error) {
+	start, err := nyMidnight(from)
+	if err != nil {
+		return nil, err
+	}
+	end := s.f.now().Add(24 * time.Hour)
+	r, err := s.yahooChart(ctx, yahooChartPath(sym, "1d", start, end, true))
+	if err != nil {
+		return nil, err
+	}
+	splits := r.splits()
+	out := []dailyBar{}
+	for _, b := range r.bars() {
+		date := nyDate(time.Unix(b.T, 0))
+		if date < from || date > to {
+			continue
+		}
+		bar := dailyBar{Date: date, O: b.O, H: b.H, L: b.L, C: b.C, V: b.V}
+		switch adjust {
+		case "none":
+			f := 1.0
+			for _, sp := range splits {
+				if nyDate(time.Unix(sp.T, 0)) > date {
+					f *= sp.Ratio
+				}
+			}
+			bar.O, bar.H, bar.L, bar.C, bar.V = b.O*f, b.H*f, b.L*f, b.C*f, b.V/f
+		case "forward":
+			if b.AC > 0 && b.C > 0 {
+				k := b.AC / b.C
+				bar.O, bar.H, bar.L, bar.C = b.O*k, b.H*k, b.L*k, b.AC
+			}
+		}
+		out = append(out, bar)
+	}
+	return out, nil
+}
+
+type intradayParams struct {
+	Market string `json:"market"`
+	Symbol string `json:"symbol"`
+	Period string `json:"period"`
+	From   int64  `json:"from"`
+	To     int64  `json:"to"`
+}
+
+type intradayResult struct {
+	Bars []intradayBar `json:"bars"`
+}
+
+var periodMinutes = map[string]int{"1m": 1, "5m": 5, "15m": 15, "30m": 30, "60m": 60}
+
+// yahooIntradayWindow 是 Yahoo 各周期能回看的天数和单次跨度上限。
+func yahooIntradayWindow(period string) (lookback, span time.Duration) {
+	day := 24 * time.Hour
+	switch period {
+	case "1m":
+		return 29 * day, 7 * day
+	case "60m":
+		return 729 * day, 729 * day
+	}
+	return 59 * day, 59 * day
+}
+
+func (s *service) intraday(ctx context.Context, req intradayParams) (intradayResult, error) {
+	if err := checkMarket(req.Market); err != nil {
+		return intradayResult{}, err
+	}
+	sym := normalizeSymbol(req.Symbol)
+	mins, ok := periodMinutes[req.Period]
+	if sym == "" || !ok || req.From <= 0 || req.To < req.From {
+		return intradayResult{}, invalid("分钟 K 请求参数不合法")
+	}
+	from, to := time.UnixMilli(req.From), time.UnixMilli(req.To)
+	now := s.f.now()
+	lookback, span := yahooIntradayWindow(req.Period)
+	if earliest := now.Add(-lookback); from.Before(earliest) {
+		from = earliest
+	}
+	if to.Sub(from) > span {
+		from = to.Add(-span) // 跨度超过上限时保留最近的一段
+	}
+	ctx = patient(ctx)
+	res := intradayResult{Bars: []intradayBar{}}
+	if !to.After(from) {
+		return res, nil
+	}
+	bars, err := s.yahooIntraday(ctx, sym, req.Period, from, to)
+	if err != nil {
+		s.p.Logf("Yahoo 分钟线失败，改用东财：%v", err)
+		var e2 error
+		if bars, e2 = s.emIntraday(ctx, sym, mins, from, to); e2 != nil {
+			return intradayResult{}, asRPCError("美股分钟线", fmt.Errorf("Yahoo：%v；东财：%v", err, e2))
+		}
+	}
+	by := map[int64]intradayBar{}
+	for _, b := range bars {
+		if b.T < req.From || b.T > req.To || !(b.O > 0 && b.H > 0 && b.L > 0 && b.C > 0) || b.V < 0 {
+			continue
+		}
+		b.H = max(b.H, b.O, b.C)
+		b.L = min(b.L, b.O, b.C)
+		by[b.T] = b
+	}
+	for _, b := range by {
+		res.Bars = append(res.Bars, b)
+	}
+	sort.Slice(res.Bars, func(i, j int) bool { return res.Bars[i].T < res.Bars[j].T })
+	if len(res.Bars) > maxIntradayBars {
+		res.Bars = res.Bars[len(res.Bars)-maxIntradayBars:]
+	}
+	return res, nil
+}
+
+func (s *service) yahooIntraday(ctx context.Context, sym, period string, from, to time.Time) ([]intradayBar, error) {
+	r, err := s.yahooChart(ctx, yahooChartPath(sym, period, from, to.Add(time.Minute), false))
+	if err != nil {
+		return nil, err
+	}
+	src := r.bars()
+	out := make([]intradayBar, 0, len(src))
+	for _, b := range src {
+		out = append(out, intradayBar{T: b.T * 1000, O: b.O, H: b.H, L: b.L, C: b.C, V: b.V})
+	}
+	return out, nil
+}
+
+type actionsParams struct {
+	Market string `json:"market"`
+	Symbol string `json:"symbol"`
+	From   string `json:"from"`
+}
+
+type action struct {
+	ExDate  string  `json:"exDate"`
+	Split   float64 `json:"split,omitempty"`
+	CashDiv float64 `json:"cashDiv,omitempty"`
+}
+
+type actionsResult struct {
+	Items []action `json:"items"`
+}
+
+// actions：Yahoo 月线带全部拆股、分红事件（用月线是为了少传数据，事件日期仍是真实除权日）。
+func (s *service) actions(ctx context.Context, req actionsParams) (actionsResult, error) {
+	if err := checkMarket(req.Market); err != nil {
+		return actionsResult{}, err
+	}
+	sym := normalizeSymbol(req.Symbol)
+	if sym == "" || !validDate(req.From) {
+		return actionsResult{}, invalid("公司行动请求参数不合法")
+	}
+	res := actionsResult{Items: []action{}}
+	if _, isIndex := indexOf(sym); isIndex {
+		return res, nil
+	}
+	start, _ := nyMidnight(req.From)
+	r, err := s.yahooChart(patient(ctx), yahooChartPath(sym, "1mo", start, s.f.now().Add(24*time.Hour), true))
+	if err != nil {
+		return actionsResult{}, asRPCError("美股公司行动", err)
+	}
+	for _, sp := range r.splits() {
+		if d := nyDate(time.Unix(sp.T, 0)); d >= req.From {
+			res.Items = append(res.Items, action{ExDate: d, Split: sp.Ratio})
+		}
+	}
+	for _, dv := range r.dividends() {
+		if d := nyDate(time.Unix(dv.T, 0)); d >= req.From {
+			res.Items = append(res.Items, action{ExDate: d, CashDiv: dv.Amount})
+		}
+	}
+	sort.SliceStable(res.Items, func(i, j int) bool { return res.Items[i].ExDate < res.Items[j].ExDate })
+	if len(res.Items) > 2000 {
+		res.Items = res.Items[len(res.Items)-2000:]
+	}
+	return res, nil
+}
+
+type fundamentalsParams struct {
+	Market  string   `json:"market"`
+	Symbols []string `json:"symbols"`
+}
+
+type fundamental struct {
+	Symbol        string   `json:"symbol"`
+	MarketCap     *float64 `json:"marketCap"`
+	PeTTM         *float64 `json:"peTtm"`
+	PB            *float64 `json:"pb"`
+	DividendYield *float64 `json:"dividendYield"`
+	AsOf          string   `json:"asOf,omitempty"`
+}
+
+type fundamentalsResult struct {
+	Items []fundamental `json:"items"`
+}
+
+// fundamentals：腾讯批量报价里的总市值、市盈率、市净率、股息率（%，腾讯口径）。
+func (s *service) fundamentals(ctx context.Context, req fundamentalsParams) (fundamentalsResult, error) {
+	if err := checkMarket(req.Market); err != nil {
+		return fundamentalsResult{}, err
+	}
+	if len(req.Symbols) == 0 || len(req.Symbols) > maxBatch {
+		return fundamentalsResult{}, invalid(fmt.Sprintf("symbols 须为 1–%d 只", maxBatch))
+	}
+	orig := map[string]string{}
+	var syms []string
+	for _, raw := range req.Symbols {
+		sym := normalizeSymbol(raw)
+		if sym == "" {
+			return fundamentalsResult{}, invalid(fmt.Sprintf("代码 %q 不合法", truncate(raw, 40)))
+		}
+		if _, dup := orig[sym]; !dup {
+			orig[sym] = raw
+			syms = append(syms, sym)
+		}
+	}
+	qs, err := s.tencentQuotes(ctx, syms)
+	if err != nil && len(qs) == 0 {
+		return fundamentalsResult{}, asRPCError("美股估值", err)
+	}
+	res := fundamentalsResult{Items: []fundamental{}}
+	for _, sym := range syms {
+		q, ok := qs[sym]
+		if !ok {
+			continue
+		}
+		res.Items = append(res.Items, fundamental{
+			Symbol: orig[sym], MarketCap: q.MarketCap, PeTTM: q.PE, PB: q.PB, DividendYield: q.DivY, AsOf: q.Date,
+		})
+	}
+	return res, nil
+}
+
+type calendarParams struct {
+	Market string `json:"market"`
+	From   string `json:"from"`
+	To     string `json:"to"`
+}
+
+type calendarResult struct {
+	Days []calDay `json:"days"`
+}
+
+func calendar(req calendarParams) (calendarResult, error) {
+	if err := checkMarket(req.Market); err != nil {
+		return calendarResult{}, err
+	}
+	from, err1 := time.Parse(time.DateOnly, req.From)
+	to, err2 := time.Parse(time.DateOnly, req.To)
+	if err1 != nil || err2 != nil || to.Before(from) {
+		return calendarResult{}, invalid("日历区间不合法")
+	}
+	if to.Sub(from) >= maxCalendarDays*24*time.Hour {
+		return calendarResult{}, invalid(fmt.Sprintf("日历区间不能超过 %d 天", maxCalendarDays))
+	}
+	res := calendarResult{Days: []calDay{}}
+	for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
+		res.Days = append(res.Days, nyseDay(d))
+	}
+	return res, nil
+}
+
+func validDate(s string) bool {
+	_, err := time.Parse(time.DateOnly, s)
+	return err == nil
+}

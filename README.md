@@ -13,6 +13,7 @@ sdk/go/mtplugin/     Go SDK（零第三方依赖）：JSON-RPC 循环、协议�
 sdk/schema/          协议 v2 的 JSON Schema（与主仓库 docs/plugin-protocol/schema/ 逐字节一致，CI 比对哈希）
                      + registry.schema.json（插件源索引 schema 2）
 plugins/hello/       最小示例插件（假数据，协议 v1 兼容），用于全链路联调
+plugins/us-market/   美股行情（market_source，协议 v2）：免费源主备路由 + 三方比对，见 plugins/us-market/README.md
 plugins/_template/   新插件模板
 tools/pluginpack/    构建并打包插件（CGO_ENABLED=0 -trimpath 静态编译，检查静态 ELF）
 tools/smoke/         冒烟：按宿主的方式启动插件，走 initialize / health.check / shutdown，并用 Schema 校验回包

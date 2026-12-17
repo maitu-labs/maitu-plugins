@@ -1,0 +1,227 @@
+// us-market 是美股行情插件（market_source，协议 v2）：报价、日 K、分钟 K、公司行动、估值快照、
+// 标的清单与中文搜索、NYSE 交易日历。全部用免费公开源做主备路由，并持续三方比对新鲜度。
+//
+// 插件不落库：日线、清单由宿主入库；插件只在内存里缓存官方目录（12 小时）、名称和搜索结果。
+package main
+
+import (
+	"context"
+	_ "embed"
+	"log"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/mistquay/market-thermometer-plugins/sdk/go/mtplugin"
+)
+
+//go:embed plugin.json
+var manifest []byte
+
+const maxBatch = 50 // 与 plugin.json 的 maxBatch 一致
+
+// bases 是各上游的地址前缀（测试时换成本地假服务）。
+type bases struct {
+	Yahoo, TencentQt, TencentK, Smartbox, EMDelay, EMHis, Nasdaq string
+}
+
+var prodBases = bases{
+	Yahoo:     "https://query1.finance.yahoo.com",
+	TencentQt: "https://qt.gtimg.cn",
+	TencentK:  "https://web.ifzq.gtimg.cn",
+	Smartbox:  "https://smartbox.gtimg.cn",
+	EMDelay:   "https://push2delay.eastmoney.com",
+	EMHis:     "https://push2his.eastmoney.com",
+	Nasdaq:    "https://www.nasdaqtrader.com",
+}
+
+type service struct {
+	p *mtplugin.Plugin
+	f *fetcher
+
+	yahoo, tencentQt, tencentK, smart, emDelay, emHis, nasdaq *upstream
+
+	names  names
+	venues venues
+	dir    directory
+
+	smartMu    sync.Mutex
+	smartCache map[string]smartCacheEntry
+
+	mon        monitor
+	sim        *simulator
+	checkEvery time.Duration
+
+	cfgMu    sync.Mutex
+	provider string
+}
+
+// options 是测试与手工联调用的参数（正式运行时为零值）。
+type options struct {
+	client     *http.Client
+	now        func() time.Time
+	blocked    map[string]bool          // 源名 → 按 HTTP 403 处理
+	lag        map[string]time.Duration // 源名 → 模拟落后多久
+	checkEvery time.Duration
+	noLimit    bool // 测试用：不限速
+}
+
+func newService(p *mtplugin.Plugin, b bases, opt options) *service {
+	if opt.client == nil {
+		opt.client = &http.Client{Timeout: requestTimeout}
+	}
+	if opt.now == nil {
+		opt.now = time.Now
+	}
+	if opt.checkEvery <= 0 {
+		opt.checkEvery = 5 * time.Minute
+	}
+	mk := func(name, host, base, referer string, perMin float64, burst, failMax int, cooldown time.Duration) *upstream {
+		if opt.noLimit {
+			perMin, burst = 60000, 1000
+		}
+		return &upstream{name: name, host: host, base: strings.TrimSuffix(base, "/"), referer: referer,
+			limiter: mtplugin.NewLimiter(perMin, burst), failMax: failMax, cooldown: cooldown}
+	}
+	s := &service{
+		p: p,
+		f: &fetcher{client: opt.client, health: p.Health, now: opt.now, logf: p.Logf, blocked: opt.blocked},
+		// 每个源每分钟个位数请求。报价轮询 15 秒一次（腾讯批量每分钟 4 次）+ 每 5 分钟一次三方比对。
+		yahoo:      mk(srcYahoo, "query1.finance.yahoo.com", b.Yahoo, "", 9, 6, 3, 2*time.Minute),
+		tencentQt:  mk(srcTencent, "qt.gtimg.cn", b.TencentQt, "https://gu.qq.com/", 9, 5, 3, 2*time.Minute),
+		tencentK:   mk("tencent-kline", "web.ifzq.gtimg.cn", b.TencentK, "https://gu.qq.com/", 6, 3, 3, 5*time.Minute),
+		smart:      mk("tencent-search", "smartbox.gtimg.cn", b.Smartbox, "https://gu.qq.com/", 6, 3, 3, 5*time.Minute),
+		emDelay:    mk(srcEastmoney, "push2delay.eastmoney.com", b.EMDelay, "https://quote.eastmoney.com/", 8, 4, 3, 2*time.Minute),
+		emHis:      mk("eastmoney-his", "push2his.eastmoney.com", b.EMHis, "https://quote.eastmoney.com/", 2, 1, 1, 10*time.Minute),
+		nasdaq:     mk("nasdaq", "www.nasdaqtrader.com", b.Nasdaq, "", 4, 2, 2, 10*time.Minute),
+		smartCache: map[string]smartCacheEntry{},
+		checkEvery: opt.checkEvery,
+	}
+	if len(opt.lag) > 0 {
+		s.sim = &simulator{lag: opt.lag}
+	}
+	return s
+}
+
+func (s *service) register() {
+	p := s.p
+	p.OnInit = func(_ context.Context, in mtplugin.Init) error {
+		provider := strings.TrimSpace(in.Config["provider"])
+		s.cfgMu.Lock()
+		s.provider = provider
+		s.cfgMu.Unlock()
+		if provider != "" {
+			p.Logf("付费源 %q 还没有接入，继续使用免费源", truncate(provider, 40))
+		}
+		return nil
+	}
+	p.Status = func(context.Context) mtplugin.StatusReport { return s.status() }
+	mtplugin.Handle(p, "market.meta", func(_ context.Context, req struct {
+		Market string `json:"market"`
+	}) (marketMeta, error) {
+		if err := checkMarket(req.Market); err != nil {
+			return marketMeta{}, err
+		}
+		return usMeta(), nil
+	})
+	mtplugin.Handle(p, "market.calendar", func(_ context.Context, req calendarParams) (calendarResult, error) {
+		return calendar(req)
+	})
+	mtplugin.Handle(p, "securities.list", s.list)
+	mtplugin.Handle(p, "securities.search", s.search)
+	mtplugin.Handle(p, "quotes.snapshot", s.quotes)
+	mtplugin.Handle(p, "bars.daily", s.daily)
+	mtplugin.Handle(p, "bars.intraday", s.intraday)
+	mtplugin.Handle(p, "corporate.actions", s.actions)
+	mtplugin.Handle(p, "fundamentals.snapshot", s.fundamentals)
+}
+
+// status 给内置 health.check：有源被标记延迟时为 degraded，其余按上游统计推断。不在这里发外部请求。
+func (s *service) status() mtplugin.StatusReport {
+	var msgs []string
+	st := mtplugin.StatusReport{}
+	if delayed := s.mon.delayedSources(); len(delayed) > 0 {
+		st.Status = mtplugin.StatusDegraded
+		msgs = append(msgs, delayed...)
+	}
+	s.mon.mu.Lock()
+	if s.mon.summary != "" {
+		msgs = append(msgs, s.mon.summary)
+	}
+	s.mon.mu.Unlock()
+	s.cfgMu.Lock()
+	if s.provider != "" {
+		msgs = append(msgs, "填写的付费源还没有接入，正在使用免费源")
+	}
+	s.cfgMu.Unlock()
+	msgs = append(msgs, dataLicense)
+	st.Message = strings.Join(msgs, "；")
+	return st
+}
+
+func checkMarket(m string) error {
+	if m != "US" {
+		return invalid("本插件只提供美股（US），收到 " + truncate(m, 10))
+	}
+	return nil
+}
+
+func invalid(msg string) error { return mtplugin.InvalidParams(msg) }
+
+// optionsFromEnv 读取手工联调用的环境变量（宿主只传清单声明过的环境变量，这些都没有声明，正式运行时不会生效）：
+//
+//	US_MARKET_TEST_BLOCK=tencent,eastmoney   这些源的请求按 HTTP 403 处理（模拟被封）
+//	US_MARKET_TEST_LAG=tencent:600           这个源返回 600 秒前的报价（模拟变慢）
+//	US_MARKET_CHECK_SEC=60                   三方比对间隔（秒，最少 30，默认 300）
+func optionsFromEnv(logf func(string, ...any)) options {
+	var opt options
+	if v := strings.TrimSpace(os.Getenv("US_MARKET_TEST_BLOCK")); v != "" {
+		opt.blocked = map[string]bool{}
+		for _, name := range strings.Split(v, ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				opt.blocked[name] = true
+			}
+		}
+		logf("联调模式：屏蔽 %v", v)
+	}
+	if v := strings.TrimSpace(os.Getenv("US_MARKET_TEST_LAG")); v != "" {
+		opt.lag = map[string]time.Duration{}
+		for _, item := range strings.Split(v, ",") {
+			name, sec, ok := strings.Cut(strings.TrimSpace(item), ":")
+			n, err := strconv.Atoi(sec)
+			if ok && err == nil && n > 0 {
+				opt.lag[name] = time.Duration(n) * time.Second
+			}
+		}
+		logf("联调模式：模拟延迟 %v", v)
+	}
+	if n, err := strconv.Atoi(os.Getenv("US_MARKET_CHECK_SEC")); err == nil && n >= 30 {
+		opt.checkEvery = time.Duration(n) * time.Second
+	}
+	return opt
+}
+
+func newPlugin(b bases, opt options) (*mtplugin.Plugin, *service) {
+	p, _, err := mtplugin.FromManifest(manifest)
+	if err != nil {
+		panic(err)
+	}
+	s := newService(p, b, opt)
+	s.register()
+	return p, s
+}
+
+func main() {
+	p, _, err := mtplugin.FromManifest(manifest)
+	if err != nil {
+		log.Fatal(err)
+	}
+	s := newService(p, prodBases, optionsFromEnv(p.Logf))
+	s.register()
+	if err := p.Serve(); err != nil {
+		log.Fatal(err)
+	}
+}

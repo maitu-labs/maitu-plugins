@@ -1,0 +1,47 @@
+{
+  "name": "us-market",
+  "kind": "market_source",
+  "version": "0.1.0",
+  "label": "美股行情",
+  "author": "official",
+  "category": "global",
+  "runtime": "binary",
+  "description": "美股报价、日 K、分钟 K、公司行动、估值快照、标的清单与中文搜索、NYSE 交易日历。免费公开源主备路由（Yahoo、腾讯、东财），持续三方比对，发现某个源变慢会标记“延迟”并降为备用。非交易所授权数据。",
+  "protocolVersion": 2,
+  "provides": [
+    "market_source"
+  ],
+  "markets": [
+    "US"
+  ],
+  "maxBatch": 50,
+  "capabilities": [
+    "meta",
+    "calendar",
+    "securities",
+    "search",
+    "quotes",
+    "bars.daily",
+    "bars.intraday",
+    "actions",
+    "fundamentals"
+  ],
+  "tags": [
+    "美股",
+    "US",
+    "行情"
+  ],
+  "config": [
+    {
+      "key": "provider",
+      "label": "付费源（可选，暂未接入）",
+      "help": "预留给自填 Key 的付费实时源，首个版本还没有接入任何付费源，留空即可"
+    },
+    {
+      "key": "api_key",
+      "label": "付费源 API Key（可选）",
+      "help": "与“付费源”配套使用，首个版本不会使用",
+      "secret": true
+    }
+  ]
+}
