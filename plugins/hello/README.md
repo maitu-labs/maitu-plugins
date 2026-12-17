@@ -9,5 +9,5 @@
 
 ```sh
 go run ./tools/pluginpack -plugin hello -targets linux/amd64 -out dist
-go run ./tools/smoke -zip dist/hello_0.1.0_linux_amd64.zip -call metric.fetch -params '{"metric":"hello.demo","from":"2026-12-01","to":"2026-12-05"}'
+go run ./tools/smoke -zip dist/hello_0.1.1_linux_amd64.zip -call metric.fetch -params '{"metric":"hello.demo","from":"2026-12-01","to":"2026-12-05"}'
 ```

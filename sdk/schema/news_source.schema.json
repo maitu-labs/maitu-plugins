@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/mistquay/market-thermometer/main/docs/plugin-protocol/schema/news_source.schema.json",
   "title": "news_source：外部新闻源",
-  "description": "宿主把条目当不可信内容处理：source 一律改写为插件名，标题与正文截断，url 只放行 http/https，单次最多 500 条。新闻源名要写进设置的 news.sources 才会被轮询。",
+  "description": "宿主把条目当不可信内容处理：source 一律改写为插件名，标题与正文截断，url 只放行 http/https，单次最多 500 条。已安装并启用的新闻插件自动加入轮询，与内置源同名时内置优先。",
   "$defs": {
     "news.fetch.params": {
       "type": "object",
