@@ -189,9 +189,10 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          for p in $(echo "$PLUGINS" | jq -r '.[]'); do
+          # Windows 上 jq 输出 CRLF，插件不止一个时中间的 \r 会粘在插件名后面
+          for p in $(echo "$PLUGINS" | jq -r '.[]' | tr -d '\r'); do
             go run ./tools/pluginpack -plugin "$p" -targets "$TARGET" -out dist
-            ver=$(jq -r .version "plugins/$p/plugin.json")
+            ver=$(jq -r .version "plugins/$p/plugin.json" | tr -d '\r')
             go run ./tools/smoke -zip "dist/${p}_${ver}_${TARGET/\//_}.zip"
           done
           ls -l dist
