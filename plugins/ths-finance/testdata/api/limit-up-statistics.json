@@ -1,0 +1,58 @@
+{
+  "code": 0,
+  "message": "success",
+  "request_id": "example-request",
+  "data": {
+    "timestamp": 1791957420015,
+    "trade_date": "2026-10-12",
+    "seal_rate": 0.647887323943662,
+    "open_stock_count": 25,
+    "limit_up_stock_count": 46,
+    "touched_limit_up_stock_count": 71,
+    "page_boards": [
+      {
+        "board_level": "one",
+        "stock_count": 28,
+        "promotion_rate": null
+      },
+      {
+        "board_level": "two",
+        "stock_count": 14,
+        "promotion_rate": 0.25
+      },
+      {
+        "board_level": "three",
+        "stock_count": 1,
+        "promotion_rate": 0.13
+      },
+      {
+        "board_level": "four",
+        "stock_count": 0,
+        "promotion_rate": 0
+      },
+      {
+        "board_level": "five_plus",
+        "stock_count": 3,
+        "promotion_rate": 0.75
+      }
+    ],
+    "exact_boards": [
+      {
+        "board_num": 10,
+        "stock_count": 1
+      },
+      {
+        "board_num": 6,
+        "stock_count": 2
+      },
+      {
+        "board_num": 3,
+        "stock_count": 1
+      },
+      {
+        "board_num": 2,
+        "stock_count": 14
+      }
+    ]
+  }
+}

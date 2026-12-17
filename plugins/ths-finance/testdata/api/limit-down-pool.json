@@ -1,0 +1,26 @@
+{
+  "code": 0,
+  "message": "success",
+  "request_id": "5d0430b287ab4fdc89f3c47cd080aa8e",
+  "data": {
+    "timestamp": 1786690800000,
+    "pagination": {
+      "total": 1,
+      "pages": 1,
+      "size": 50,
+      "page": 1
+    },
+    "item": [
+      {
+        "thscode": "600000.SH",
+        "ticker": "600000",
+        "name": "示例股票",
+        "last_price": 9.8,
+        "price_change_ratio_pct": -10.0,
+        "first_limit_time": "09:35",
+        "last_limit_time": "14:56",
+        "turnover_ratio_pct": 4.2
+      }
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "code": 0,
+  "message": "success",
+  "request_id": "a1b2c3d4e5f6789012345678abcdef01",
+  "data": {
+    "timestamp": 1751260800000,
+    "item": [
+      {
+        "stock_name": "贵州茅台",
+        "analysis_content": "公司股价出现异动，相关解读内容以服务端快照为准。",
+        "keyword_list": [
+          "白酒",
+          "消费"
+        ],
+        "thscode": "600519.SH",
+        "tag_name": "大涨"
+      }
+    ]
+  }
+}

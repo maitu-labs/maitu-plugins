@@ -1,0 +1,31 @@
+{
+  "code": 0,
+  "message": "success",
+  "request_id": "a1b2c3d4e5f6789012345678abcdef01",
+  "data": {
+    "timestamp": 1748102400000,
+    "pagination": {
+      "total": 126,
+      "pages": 3,
+      "size": 50,
+      "page": 1
+    },
+    "item": [
+      {
+        "thscode": "603986.SH",
+        "ticker": "603986",
+        "name": "兆易创新",
+        "is_st": false,
+        "is_new": false,
+        "last_price": 118.23,
+        "price_change_ratio_pct": 10.0008,
+        "limit_up_time": "09:34",
+        "limit_up_reason": "存储芯片",
+        "continue_day_text": "2连板",
+        "continue_day_cnt": 2,
+        "seal_money": 123456789.12,
+        "max_seal_money": 234567890.12
+      }
+    ]
+  }
+}

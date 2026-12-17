@@ -1,0 +1,43 @@
+{
+  "code": 0,
+  "message": "success",
+  "request_id": "compact-batch-example",
+  "data": {
+    "item": [
+      {
+        "thscode": "600519.SH",
+        "timestamp": 1735574400000,
+        "item": [
+          {
+            "thscode": "600519.SH",
+            "ticker": "600519",
+            "period": "annual",
+            "fiscal_year": 2024,
+            "fiscal_period": "FY",
+            "report_date_ms": 1735574400000,
+            "period_end_ms": 1735574400000,
+            "currency": "CNY",
+            "operating_income": 174144000000,
+            "operating_costs": 13000000000,
+            "operating_expenses": 50000000000,
+            "sales_fee": 5000000000,
+            "manage_fee": 9000000000,
+            "research_and_development_expenses": 150000000,
+            "operating_profit": 124000000000,
+            "interest_expenses": 0,
+            "profit_total": 124000000000,
+            "income_tax_expense": 31000000000,
+            "net_profit": 93000000000,
+            "parent_holder_net_profit": 86000000000,
+            "basic_eps": 68.5
+          }
+        ]
+      },
+      {
+        "thscode": "000858.SZ",
+        "timestamp": null,
+        "item": []
+      }
+    ]
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "code": 0,
+  "message": "success",
+  "request_id": "compact-batch-example",
+  "data": {
+    "item": [
+      {
+        "thscode": "600519.SH",
+        "timestamp": 1735574400000,
+        "item": [
+          {
+            "thscode": "600519.SH",
+            "ticker": "600519",
+            "period": "annual",
+            "fiscal_year": 2024,
+            "fiscal_period": "FY",
+            "report_date_ms": 1735574400000,
+            "period_end_ms": 1735574400000,
+            "currency": "CNY",
+            "act_cash_flow_net": 92000000000,
+            "invest_cash_flow_net": -3000000000,
+            "financing_cash_flow_net": -65000000000,
+            "pay_fixed_assets_etc_cash": 3500000000,
+            "pay_dividends_profits_interest_cash": 64000000000,
+            "cash_equivalents_net_addition": 24000000000
+          }
+        ]
+      },
+      {
+        "thscode": "000858.SZ",
+        "timestamp": null,
+        "item": []
+      }
+    ]
+  }
+}
