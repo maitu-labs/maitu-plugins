@@ -1,0 +1,37 @@
+{
+  "code": 0,
+  "message": "success",
+  "request_id": "compact-batch-example",
+  "data": {
+    "item": [
+      {
+        "thscode": "600519.SH",
+        "timestamp": 1735574400000,
+        "item": [
+          {
+            "thscode": "600519.SH",
+            "ticker": "600519",
+            "period": "quarterly",
+            "fiscal_year": 2024,
+            "fiscal_period": "Q4",
+            "report_date_ms": 1735574400000,
+            "period_end_ms": 1735574400000,
+            "currency": "CNY",
+            "assets_total": 250000000000,
+            "total_current_assets": 200000000000,
+            "non_current_nets_total": 50000000000,
+            "cash": 130000000000,
+            "accounts_receivable": 500000000,
+            "total_debt": 60000000000,
+            "holder_equity_total": 190000000000
+          }
+        ]
+      },
+      {
+        "thscode": "000858.SZ",
+        "timestamp": null,
+        "item": []
+      }
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "code": 0,
+  "message": "success",
+  "request_id": "e5f6g7h8",
+  "data": {
+    "timestamp": 1748102400000,
+    "item": [
+      {
+        "thscode": "886042.TI",
+        "name": "白酒概念"
+      },
+      {
+        "thscode": "886041.TI",
+        "name": "新能源车"
+      }
+    ]
+  }
+}

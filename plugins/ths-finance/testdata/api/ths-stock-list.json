@@ -1,0 +1,20 @@
+{
+  "code": 0,
+  "message": "success",
+  "request_id": "f6g7h8i9",
+  "data": {
+    "timestamp": 1748102400000,
+    "item": [
+      {
+        "thscode": "600519.SH",
+        "ticker": "600519",
+        "name": "贵州茅台"
+      },
+      {
+        "thscode": "000858.SZ",
+        "ticker": "000858",
+        "name": "五粮液"
+      }
+    ]
+  }
+}
