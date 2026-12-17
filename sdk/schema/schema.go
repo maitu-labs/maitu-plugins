@@ -13,7 +13,9 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/dlclark/regexp2"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -48,6 +50,8 @@ func load() (*jsonschema.Compiler, error) {
 	compileOnce.Do(func() {
 		c := jsonschema.NewCompiler()
 		c.AssertFormat()
+		// JSON Schema 的 pattern 是 ECMA-262 正则（如 \u0000），Go 标准库 regexp（RE2）不认，改用 ECMAScript 模式的 regexp2。
+		c.UseRegexpEngine(ecmaRegexp)
 		entries, err := fs.ReadDir(files, ".")
 		if err != nil {
 			compileErr = err
@@ -170,4 +174,22 @@ func Defs(file string) ([]string, error) {
 	}
 	sort.Strings(keys)
 	return keys, nil
+}
+
+type ecmaRE struct{ re *regexp2.Regexp }
+
+func (r ecmaRE) MatchString(s string) bool {
+	ok, err := r.re.MatchString(s)
+	return err == nil && ok
+}
+
+func (r ecmaRE) String() string { return r.re.String() }
+
+func ecmaRegexp(expr string) (jsonschema.Regexp, error) {
+	re, err := regexp2.Compile(expr, regexp2.ECMAScript)
+	if err != nil {
+		return nil, err
+	}
+	re.MatchTimeout = time.Second
+	return ecmaRE{re}, nil
 }

@@ -129,7 +129,10 @@ func ParseSignature(text string) (Signature, error) {
 	if !utf8.ValidString(text) {
 		return s, errors.New("签名文件不是合法 UTF-8")
 	}
-	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	lines := strings.Split(text, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], "\r") // 与 minisign 一样容忍 CRLF
+	}
 	for len(lines) > 0 && lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
 	}
