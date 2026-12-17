@@ -150,7 +150,7 @@ func session(bin string, protocol int, call, params string) error {
 	defer func() { _ = c.cmd.Process.Kill() }()
 	init := map[string]any{"protocol": protocol, "config": map[string]string{}}
 	if protocol >= 2 {
-		init["hostVersion"] = "1.9.0"
+		init["hostVersion"] = "0.1.0"
 	}
 	if err := schema.Validate(schema.Lifecycle, "initializeParams", init); err != nil {
 		return err
