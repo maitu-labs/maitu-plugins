@@ -51,7 +51,6 @@ jobs:
           sed -n 2p site/registry.json.minisig | base64 -d | head -c 2 | grep -qx 'ED'
           cp minisign.pub site/minisign.pub
           ls -l site
-      - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

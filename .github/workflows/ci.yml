@@ -132,6 +132,32 @@ jobs:
         if: always()
         run: rm -rf "$RUNNER_TEMP/enc" "$RUNNER_TEMP/plain"
 
+  signing-key:
+    name: 正式签名密钥自检
+    # 只在本仓库的 PR 和 main 上运行（fork 拿不到 Secret）。只签一段固定文本、不上传任何产物，
+    # 用来提前发现“Secret 里的私钥、口令与仓库的 minisign.pub 不是一对”（例如换钥只换了一半）。
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: 安装 minisign 命令行
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+      - name: 用 Secret 签一段固定文本并独立验签
+        env:
+          MT_PLUGIN_MINISIGN_KEY: ${{ secrets.MT_PLUGIN_MINISIGN_KEY }}
+          MT_PLUGIN_MINISIGN_PASSWORD: ${{ secrets.MT_PLUGIN_MINISIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$MT_PLUGIN_MINISIGN_KEY" ]; then echo "::error::仓库没有配置 MT_PLUGIN_MINISIGN_KEY"; exit 1; fi
+          f="$RUNNER_TEMP/key-check.txt"
+          echo "market-thermometer-plugins signing key self-check" > "$f"
+          go run ./tools/mtsign sign -pubkey minisign.pub -t "key self-check" "$f"
+          minisign -V -p minisign.pub -m "$f"
+          rm -f "$f" "$f.minisig"
+
   build:
     name: 构建 ${{ matrix.target }}
     needs: changes
