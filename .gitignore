@@ -1,0 +1,17 @@
+# 构建产物
+/dist/
+/site/
+*.exe
+plugin
+*.zip
+
+# 签名密钥（私钥绝不进 Git）
+*.key
+*.minisig
+!**/testdata/**
+
+# 本机与编辑器
+.DS_Store
+.idea/
+.vscode/
+*.local
