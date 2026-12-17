@@ -232,6 +232,11 @@ func (s *service) yahooIntraday(ctx context.Context, sym, period string, from, t
 	src := r.bars()
 	out := make([]intradayBar, 0, len(src))
 	for _, b := range src {
+		// 盘中 Yahoo 会在最后追加一个“实时点”，时间戳是最新成交时刻（不在整分钟上），和当前这根重复，去掉。
+		// 各周期的正常 K 线都从 09:30 起算，开始时刻都在整分钟上。
+		if b.T%60 != 0 {
+			continue
+		}
 		out = append(out, intradayBar{T: b.T * 1000, O: b.O, H: b.H, L: b.L, C: b.C, V: b.V})
 	}
 	return out, nil

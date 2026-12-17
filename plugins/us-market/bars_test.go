@@ -215,3 +215,27 @@ func TestFundamentals(t *testing.T) {
 		t.Fatalf("ETF 缺失的字段应为 null：%s", mustJSON(t, q))
 	}
 }
+
+// 盘中 Yahoo 分钟线最后会多一个不在整分钟上的“实时点”，不能当成一根 K 线返回。
+func TestIntradayDropsLiveTick(t *testing.T) {
+	f, s, clock := testService(t, regularNow, nil)
+	now := clock.now()
+	m := now.Truncate(time.Minute).Unix()
+	f.yahoo = func(w http.ResponseWriter, _ string, _ url.Values) {
+		writeJSON(w, map[string]any{"chart": map[string]any{"result": []any{map[string]any{
+			"meta":      map[string]any{"regularMarketPrice": 663.9, "regularMarketTime": m + 30},
+			"timestamp": []int64{m - 120, m - 60, m, m + 30},
+			"indicators": map[string]any{"quote": []any{map[string]any{
+				"open": []any{663.1, 663.2, 663.3, 663.9}, "high": []any{663.2, 663.3, 663.9, 663.9},
+				"low": []any{663.0, 663.1, 663.2, 663.9}, "close": []any{663.2, 663.3, 663.8, 663.9}, "volume": []any{100, 200, 300, 0},
+			}}},
+		}}, "error": nil}})
+	}
+	r, err := s.intraday(context.Background(), intradayParams{Market: "US", Symbol: "QQQ", Period: "1m", From: (m - 600) * 1000, To: (m + 60) * 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Bars) != 3 || r.Bars[2].T != m*1000 {
+		t.Fatalf("应去掉不在整分钟上的实时点：%+v", r.Bars)
+	}
+}
