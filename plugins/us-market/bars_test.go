@@ -239,3 +239,39 @@ func TestIntradayDropsLiveTick(t *testing.T) {
 		t.Fatalf("应去掉不在整分钟上的实时点：%+v", r.Bars)
 	}
 }
+
+// 收盘后 Yahoo 在 16:00 另给一根“收盘竞价”K 线（量 0、官方收盘价），并进 15:59 那根。
+func TestIntradayMergesClosingPrint(t *testing.T) {
+	ny := func(h, m int) int64 { return time.Date(2026, 12, 17, h, m, 0, 0, nyLoc).Unix() }
+	f, s, _ := testService(t, time.Date(2026, 12, 17, 21, 5, 0, 0, time.UTC), nil)
+	f.yahoo = func(w http.ResponseWriter, _ string, _ url.Values) {
+		writeJSON(w, map[string]any{"chart": map[string]any{"result": []any{map[string]any{
+			"meta":      map[string]any{"regularMarketPrice": 328.73, "regularMarketTime": ny(16, 0) + 1},
+			"timestamp": []int64{ny(15, 58), ny(15, 59), ny(16, 0)},
+			"indicators": map[string]any{"quote": []any{map[string]any{
+				"open": []any{328.6, 328.65, 328.73}, "high": []any{328.7, 328.72, 328.73},
+				"low": []any{328.5, 328.6, 328.73}, "close": []any{328.65, 328.70, 328.73}, "volume": []any{500000, 900000, 0},
+			}}},
+		}}, "error": nil}})
+	}
+	r, err := s.intraday(context.Background(), intradayParams{Market: "US", Symbol: "AAPL", Period: "1m", From: ny(15, 0) * 1000, To: ny(16, 5) * 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Bars) != 2 {
+		t.Fatalf("16:00 那根应并进 15:59：%+v", r.Bars)
+	}
+	last := r.Bars[1]
+	if last.T != ny(15, 59)*1000 || last.C != 328.73 || last.H != 328.73 || last.L != 328.6 || last.V != 900000 {
+		t.Fatalf("合并后最后一根应收官方收盘价：%+v", last)
+	}
+	// 提前收盘日（2026-11-27 感恩节次日）在 13:00 合并；只有收盘时刻那一根、当天没有前一根时丢掉。
+	early := func(h, m int) int64 { return time.Date(2026, 11, 27, h, m, 0, 0, nyLoc).UnixMilli() }
+	got := mergeClosingPrint([]intradayBar{{T: early(12, 59), O: 1, H: 1, L: 1, C: 1, V: 5}, {T: early(13, 0), O: 2, H: 2, L: 2, C: 2}})
+	if len(got) != 1 || got[0].C != 2 || got[0].H != 2 {
+		t.Fatalf("提前收盘日应在 13:00 合并：%+v", got)
+	}
+	if got := mergeClosingPrint([]intradayBar{{T: early(13, 0), O: 2, H: 2, L: 2, C: 2}}); len(got) != 0 {
+		t.Fatalf("当天没有前一根时应丢掉：%+v", got)
+	}
+}

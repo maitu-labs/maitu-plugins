@@ -239,7 +239,36 @@ func (s *service) yahooIntraday(ctx context.Context, sym, period string, from, t
 		}
 		out = append(out, intradayBar{T: b.T * 1000, O: b.O, H: b.H, L: b.L, C: b.C, V: b.V})
 	}
-	return out, nil
+	return mergeClosingPrint(out), nil
+}
+
+// mergeClosingPrint 处理收盘后 Yahoo 在常规时段结束时刻（16:00，提前收盘日 13:00）另给的一根“收盘竞价”K 线
+// （成交量为 0，价格是官方收盘价）：把它并进当天前一根，使根数与常规时段一致（1 分钟线 390 根），
+// 最后一根的收盘价等于官方收盘价。2026-12-17 收盘后实测：AAPL 15:59 那根收 328.70，16:00 那根 328.73（官方收盘价）。
+// 收盘时刻及以后、当天又没有前一根可并的，丢掉（不属于常规时段）。
+func mergeClosingPrint(bars []intradayBar) []intradayBar {
+	out := bars[:0]
+	for _, b := range bars {
+		t := time.UnixMilli(b.T).In(nyLoc)
+		day := nyseDay(time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC))
+		closeH, closeM := 16, 0
+		if day.EarlyClose != "" {
+			closeH = 13
+		}
+		closeAt := time.Date(t.Year(), t.Month(), t.Day(), closeH, closeM, 0, 0, nyLoc)
+		if t.Before(closeAt) {
+			out = append(out, b)
+			continue
+		}
+		if n := len(out); n > 0 && time.UnixMilli(out[n-1].T).In(nyLoc).Format(time.DateOnly) == t.Format(time.DateOnly) {
+			prev := &out[n-1]
+			prev.C = b.C
+			prev.H = max(prev.H, b.H)
+			prev.L = min(prev.L, b.L)
+			prev.V += b.V
+		}
+	}
+	return out
 }
 
 type actionsParams struct {

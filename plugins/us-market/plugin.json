@@ -1,7 +1,7 @@
 {
   "name": "us-market",
   "kind": "market_source",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "label": "美股行情",
   "author": "official",
   "category": "global",
