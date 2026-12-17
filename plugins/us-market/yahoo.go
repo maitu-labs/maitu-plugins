@@ -180,8 +180,42 @@ func (s *service) yahooChart(ctx context.Context, path string) (*yahooResult, er
 	return r, nil
 }
 
-// yahooQuote 取一只的报价，同时返回当天的 1 分钟线。
-func (s *service) yahooQuote(ctx context.Context, sym string) (quote, []ohlcv, error) {
+// Yahoo 报价按代码短缓存：看盘页单只、三方比对（QQQ）、批量里只有 Yahoo 能取的 SOX 会在同一个轮询周期里
+// 反复请求同一只，缓存能把 Yahoo 的请求量压在每分钟个位数。
+const (
+	yahooQuoteTTL     = 10 * time.Second // 单只与三方比对
+	yahooFillQuoteTTL = 45 * time.Second // 批量里由 Yahoo 兜底的（含 SOX）
+)
+
+type yahooCacheEntry struct {
+	at   time.Time
+	q    quote
+	bars []ohlcv
+}
+
+// yahooQuote 取一只的报价，同时返回当天的 1 分钟线；maxAge 内取过的直接用缓存。
+func (s *service) yahooQuote(ctx context.Context, sym string, maxAge time.Duration) (quote, []ohlcv, error) {
+	now := s.f.now()
+	s.yahooMu.Lock()
+	if e, ok := s.yahooCache[sym]; ok && now.Sub(e.at) < maxAge {
+		s.yahooMu.Unlock()
+		return e.q, e.bars, nil
+	}
+	s.yahooMu.Unlock()
+	q, bars, err := s.fetchYahooQuote(ctx, sym)
+	if err != nil {
+		return q, bars, err
+	}
+	s.yahooMu.Lock()
+	if len(s.yahooCache) > 200 {
+		clear(s.yahooCache)
+	}
+	s.yahooCache[sym] = yahooCacheEntry{at: now, q: q, bars: bars}
+	s.yahooMu.Unlock()
+	return q, bars, nil
+}
+
+func (s *service) fetchYahooQuote(ctx context.Context, sym string) (quote, []ohlcv, error) {
 	r, err := s.yahooChart(ctx, yahooQuotePath(sym))
 	if err != nil {
 		return quote{}, nil, err

@@ -128,8 +128,8 @@ func makeEntry(sym, name string, etf bool, exchange string, v venue) (dirEntry, 
 	case strings.Contains(lower, "preferred") || strings.Contains(lower, " notes ") || strings.Contains(lower, " notes,") ||
 		strings.Contains(lower, "debenture") || strings.Contains(lower, "depositary shares"):
 		typ = "other"
-	case strings.Contains(lower, " fund") || strings.Contains(lower, " trust "):
-		typ = "fund"
+	case strings.Contains(lower, " fund"):
+		typ = "fund" // 封闭式基金等；名字带 Trust 的多是 REIT 或银行（Northern Trust），按股票算
 	}
 	return dirEntry{security: security{
 		Symbol: sym, Exchange: exchange, NameEn: shortEnName(name), Type: typ, Currency: "USD", Lot: 1,

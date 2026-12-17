@@ -105,7 +105,7 @@ func (s *service) quotes(ctx context.Context, req quotesParams) (quotesResult, e
 		if len(missing) == 0 {
 			break
 		}
-		qs, err := s.fetchQuotes(ctx, src, missing)
+		qs, err := s.fetchQuotes(ctx, src, missing, len(syms) > 1)
 		for sym, q := range qs {
 			got[sym] = q
 		}
@@ -146,8 +146,8 @@ func pollHint(sess string) int {
 	return 300
 }
 
-// fetchQuotes 从一个源取一批报价（经过测试用的延迟模拟）。
-func (s *service) fetchQuotes(ctx context.Context, src string, syms []string) (map[string]quote, error) {
+// fetchQuotes 从一个源取一批报价（经过测试用的延迟模拟）。batch 表示宿主这次请求的是批量（Yahoo 只是兜底，缓存可以久一点）。
+func (s *service) fetchQuotes(ctx context.Context, src string, syms []string, batch bool) (map[string]quote, error) {
 	out := map[string]quote{}
 	switch src {
 	case srcTencent:
@@ -172,7 +172,11 @@ func (s *service) fetchQuotes(ctx context.Context, src string, syms []string) (m
 			if i >= maxYahooFill || ctx.Err() != nil {
 				break
 			}
-			q, _, err := s.yahooQuote(ctx, sym)
+			ttl := yahooQuoteTTL
+			if batch {
+				ttl = yahooFillQuoteTTL
+			}
+			q, _, err := s.yahooQuote(ctx, sym, ttl)
 			if err != nil {
 				lastErr = err
 				continue
@@ -287,7 +291,7 @@ func (s *service) checkFreshness(ctx context.Context) bool {
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		q, b, err := s.yahooQuote(ctx, refSymbol)
+		q, b, err := s.yahooQuote(ctx, refSymbol, yahooQuoteTTL)
 		if err == nil {
 			qs := s.sim.apply(srcYahoo, map[string]quote{refSymbol: q}, s.f.now())
 			samples[srcYahoo].q, samples[srcYahoo].ok = qs[refSymbol], true
@@ -297,7 +301,7 @@ func (s *service) checkFreshness(ctx context.Context) bool {
 	for _, src := range []string{srcTencent, srcEastmoney} {
 		go func() {
 			defer wg.Done()
-			qs, _ := s.fetchQuotes(ctx, src, []string{refSymbol})
+			qs, _ := s.fetchQuotes(ctx, src, []string{refSymbol}, false)
 			if q, ok := qs[refSymbol]; ok {
 				samples[src].q, samples[src].ok = q, true
 			}

@@ -103,7 +103,7 @@ func TestFallbackWhenTencentBlocked(t *testing.T) {
 }
 
 func TestYahooIsLastResort(t *testing.T) {
-	f, s, _ := testService(t, regularNow, nil)
+	f, s, clock := testService(t, regularNow, nil)
 	f.set("tencent", http.StatusBadGateway)
 	f.set("eastmoney", http.StatusBadGateway)
 	syms := []string{"AAPL", "NVDA", "TSLA", "BABA", "QQQ", "SPY", "BRK.B"}
@@ -120,6 +120,7 @@ func TestYahooIsLastResort(t *testing.T) {
 		}
 	}
 	f.set("yahoo", http.StatusBadGateway)
+	clock.add(time.Minute) // 过了 Yahoo 报价缓存
 	_, err = s.quotes(context.Background(), quotesParams{Market: "US", Symbols: syms})
 	var e *mtplugin.Error
 	if !errors.As(err, &e) || e.Code != mtplugin.CodeUpstreamUnavailable {
@@ -335,5 +336,38 @@ func TestCheckRetriesSoonAfterFailure(t *testing.T) {
 	s.mon.mu.Unlock()
 	if !strings.Contains(summary, "三方比对") {
 		t.Fatalf("重试成功后应有比对结果：%q", summary)
+	}
+}
+
+// Yahoo 报价按代码短缓存：单只 10 秒；批量里由 Yahoo 兜底的（如只有 Yahoo 有的 SOX）45 秒。
+func TestYahooQuoteCache(t *testing.T) {
+	f, s, clock := testService(t, time.Date(2026, 12, 19, 15, 0, 0, 0, time.UTC), nil)
+	single := quotesParams{Market: "US", Symbols: []string{"AAPL"}}
+	for range 2 {
+		if _, err := s.quotes(context.Background(), single); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.hitsOf("yahoo") != 1 {
+		t.Fatalf("10 秒内的单只报价应命中缓存：%d", f.hitsOf("yahoo"))
+	}
+	clock.add(11 * time.Second)
+	_, _ = s.quotes(context.Background(), single)
+	if f.hitsOf("yahoo") != 2 {
+		t.Fatalf("过了 10 秒应重新请求：%d", f.hitsOf("yahoo"))
+	}
+	batch := quotesParams{Market: "US", Symbols: []string{"QQQ", "SOX"}}
+	r, err := s.quotes(context.Background(), batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Items) != 2 || quoteMap(r)["SOX"].Source != srcYahoo {
+		t.Fatalf("SOX 只有 Yahoo 有：%+v", r.Items)
+	}
+	hits := f.hitsOf("yahoo")
+	clock.add(30 * time.Second)
+	_, _ = s.quotes(context.Background(), batch)
+	if f.hitsOf("yahoo") != hits {
+		t.Fatal("批量里的 SOX 45 秒内应命中缓存")
 	}
 }

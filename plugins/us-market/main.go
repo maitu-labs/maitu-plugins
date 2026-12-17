@@ -51,6 +51,9 @@ type service struct {
 	smartMu    sync.Mutex
 	smartCache map[string]smartCacheEntry
 
+	yahooMu    sync.Mutex
+	yahooCache map[string]yahooCacheEntry
+
 	mon        monitor
 	sim        *simulator
 	checkEvery time.Duration
@@ -98,6 +101,7 @@ func newService(p *mtplugin.Plugin, b bases, opt options) *service {
 		emHis:      mk("eastmoney-his", "push2his.eastmoney.com", b.EMHis, "https://quote.eastmoney.com/", 2, 1, 1, 10*time.Minute),
 		nasdaq:     mk("nasdaq", "www.nasdaqtrader.com", b.Nasdaq, "", 4, 2, 2, 10*time.Minute),
 		smartCache: map[string]smartCacheEntry{},
+		yahooCache: map[string]yahooCacheEntry{},
 		checkEvery: opt.checkEvery,
 	}
 	if len(opt.lag) > 0 {
