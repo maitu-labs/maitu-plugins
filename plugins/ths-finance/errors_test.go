@@ -161,7 +161,8 @@ func TestTransportFailures(t *testing.T) {
 	h.up.srv.Close()
 	r := h.call("dataset.fetch", map[string]any{"dataset": dsLimitUp, "date": "2026-12-17"})
 	h.wantErr(r, mtplugin.CodeUpstreamUnavailable)
-	if strings.Contains(r.Error.Message, "127.0.0.1") || strings.Contains(r.Error.Message, "date_ms") {
+	// 只允许出现主机和端口（来自底层拨号错误），不能带路径和查询参数（预签名地址的签名在查询参数里）。
+	if strings.Contains(r.Error.Message, "/api/") || strings.Contains(r.Error.Message, "date_ms") || strings.Contains(r.Error.Message, "http://") {
 		t.Fatalf("网络错误信息不能带请求地址：%s", r.Error.Message)
 	}
 	if rep := h.health(); rep.Status != mtplugin.StatusDown {
