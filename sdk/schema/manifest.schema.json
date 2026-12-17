@@ -148,7 +148,7 @@
       "type": "array",
       "items": {
         "type": "string",
-        "pattern": "^[^=\\u0000\\s]+$"
+        "pattern": "^[^=\\x00\\s]+$"
       },
       "description": "允许继承的宿主环境变量名，不能以 MT_ 开头"
     },

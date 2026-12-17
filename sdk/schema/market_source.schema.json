@@ -303,7 +303,7 @@
             "properties": {
               "symbol": {
                 "type": "string",
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9.\\-_^=]{0,31}$",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$",
                 "description": "宿主统一写法，如 AAPL、BRK.B"
               },
               "exchange": {
@@ -418,7 +418,7 @@
             "properties": {
               "symbol": {
                 "type": "string",
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9.\\-_^=]{0,31}$",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$",
                 "description": "宿主统一写法，如 AAPL、BRK.B"
               },
               "exchange": {
@@ -494,7 +494,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9.\\-_^=]{0,31}$",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$",
             "description": "宿主统一写法，如 AAPL、BRK.B"
           },
           "minItems": 1,
@@ -538,7 +538,7 @@
             "properties": {
               "symbol": {
                 "type": "string",
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9.\\-_^=]{0,31}$",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$",
                 "description": "宿主统一写法，如 AAPL、BRK.B"
               },
               "price": {
@@ -645,7 +645,7 @@
         },
         "symbol": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9.\\-_^=]{0,31}$",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$",
           "description": "宿主统一写法，如 AAPL、BRK.B"
         },
         "from": {
@@ -773,7 +773,7 @@
         },
         "symbol": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9.\\-_^=]{0,31}$",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$",
           "description": "宿主统一写法，如 AAPL、BRK.B"
         },
         "period": {
@@ -895,7 +895,7 @@
         },
         "symbol": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9.\\-_^=]{0,31}$",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$",
           "description": "宿主统一写法，如 AAPL、BRK.B"
         },
         "from": {
@@ -981,7 +981,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9.\\-_^=]{0,31}$",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$",
             "description": "宿主统一写法，如 AAPL、BRK.B"
           },
           "minItems": 1,
@@ -1012,7 +1012,7 @@
             "properties": {
               "symbol": {
                 "type": "string",
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9.\\-_^=]{0,31}$",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$",
                 "description": "宿主统一写法，如 AAPL、BRK.B"
               },
               "marketCap": {

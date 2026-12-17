@@ -5,8 +5,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/dlclark/regexp2"
 )
 
 // 每个 Schema 文件都能编译，$defs 里的 examples 都符合自己的定义（文档与 Schema 自洽）。
@@ -100,5 +103,47 @@ func TestValidateRejects(t *testing.T) {
 	defs, err := Defs(MarketSource)
 	if err != nil || len(defs) == 0 {
 		t.Fatalf("Defs：%v", err)
+	}
+}
+
+// 所有 pattern 必须同时是合法的 Go RE2 与 ECMA-262 正则：主仓库用 Go 标准库，插件仓库按规范用 ECMAScript。
+func TestPatternsPortable(t *testing.T) {
+	entries, _ := fs.ReadDir(FS(), ".")
+	n := 0
+	for _, e := range entries {
+		raw, _ := fs.ReadFile(FS(), e.Name())
+		var doc any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("%s：%v", e.Name(), err)
+		}
+		walkPatterns(doc, func(p string) {
+			n++
+			if _, err := regexp.Compile(p); err != nil {
+				t.Errorf("%s：pattern %q 不是合法的 Go 正则：%v", e.Name(), p, err)
+			}
+			if _, err := regexp2.Compile(p, regexp2.ECMAScript); err != nil {
+				t.Errorf("%s：pattern %q 不是合法的 ECMA-262 正则：%v", e.Name(), p, err)
+			}
+		})
+	}
+	if n == 0 {
+		t.Fatal("没有找到任何 pattern")
+	}
+}
+
+func walkPatterns(v any, fn func(string)) {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, child := range x {
+			if s, ok := child.(string); ok && k == "pattern" {
+				fn(s)
+				continue
+			}
+			walkPatterns(child, fn)
+		}
+	case []any:
+		for _, child := range x {
+			walkPatterns(child, fn)
+		}
 	}
 }
