@@ -169,7 +169,7 @@ func (s *service) fetchQuotes(ctx context.Context, src string, syms []string) (m
 	case srcYahoo:
 		var lastErr error
 		for i, sym := range syms {
-			if i >= maxYahooFill {
+			if i >= maxYahooFill || ctx.Err() != nil {
 				break
 			}
 			q, _, err := s.yahooQuote(ctx, sym)

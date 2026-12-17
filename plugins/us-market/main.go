@@ -130,13 +130,28 @@ func (s *service) register() {
 	mtplugin.Handle(p, "market.calendar", func(_ context.Context, req calendarParams) (calendarResult, error) {
 		return calendar(req)
 	})
-	mtplugin.Handle(p, "securities.list", s.list)
-	mtplugin.Handle(p, "securities.search", s.search)
-	mtplugin.Handle(p, "quotes.snapshot", s.quotes)
-	mtplugin.Handle(p, "bars.daily", s.daily)
-	mtplugin.Handle(p, "bars.intraday", s.intraday)
-	mtplugin.Handle(p, "corporate.actions", s.actions)
-	mtplugin.Handle(p, "fundamentals.snapshot", s.fundamentals)
+	mtplugin.Handle(p, "securities.list", budget(callBudget, s.list))
+	mtplugin.Handle(p, "securities.search", budget(callBudget, s.search))
+	mtplugin.Handle(p, "quotes.snapshot", budget(quoteBudget, s.quotes))
+	mtplugin.Handle(p, "bars.daily", budget(callBudget, s.daily))
+	mtplugin.Handle(p, "bars.intraday", budget(callBudget, s.intraday))
+	mtplugin.Handle(p, "corporate.actions", budget(callBudget, s.actions))
+	mtplugin.Handle(p, "fundamentals.snapshot", budget(callBudget, s.fundamentals))
+}
+
+// 宿主单次调用 60 秒超时，超时会结束插件进程。每个方法给自己留足余量：到时剩下的上游请求直接放弃，
+// 报价已经拿到的部分照常返回。
+const (
+	quoteBudget = 40 * time.Second
+	callBudget  = 50 * time.Second
+)
+
+func budget[P, R any](d time.Duration, fn func(context.Context, P) (R, error)) func(context.Context, P) (R, error) {
+	return func(ctx context.Context, p P) (R, error) {
+		ctx, cancel := context.WithTimeout(ctx, d)
+		defer cancel()
+		return fn(ctx, p)
+	}
 }
 
 // status 给内置 health.check：有源被标记延迟时为 degraded，其余按上游统计推断。不在这里发外部请求。

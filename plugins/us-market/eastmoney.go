@@ -84,9 +84,11 @@ func parseEMList(body []byte) (map[string]emQuote, error) {
 }
 
 func (s *service) emQuotes(ctx context.Context, syms []string) (map[string]emQuote, error) {
+	// 批量时只用已知的交易所，不逐只去问腾讯（否则腾讯不稳定时一次报价可能发出几十个请求）；
+	// 未知的三个前缀一起试，东财只回存在的那个。
 	var secids []string
 	for _, sym := range syms {
-		secids = append(secids, emSecIDs(sym, s.venueOf(ctx, sym))...)
+		secids = append(secids, emSecIDs(sym, s.venues.get(sym))...)
 	}
 	if len(secids) == 0 {
 		return map[string]emQuote{}, nil

@@ -295,3 +295,17 @@ func TestPriceLagMinIgnoresNoise(t *testing.T) {
 		t.Errorf("没有分钟线时不判断：%d", l)
 	}
 }
+
+// 腾讯偶发失败（还没熔断）时，东财批量报价不能逐只去问腾讯交易所。
+func TestEastmoneyBatchDoesNotProbeVenues(t *testing.T) {
+	f, s, _ := testService(t, time.Date(2026, 12, 19, 15, 0, 0, 0, time.UTC), nil)
+	f.set("tencent", http.StatusBadGateway)
+	syms := []string{"AAPL", "NVDA", "TSLA", "BABA", "QQQ", "SPY", "BRK.B"}
+	r, err := s.quotes(context.Background(), quotesParams{Market: "US", Symbols: syms})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Items) != len(syms) || f.hitsOf("tencent") != 1 || f.hitsOf("eastmoney") != 1 {
+		t.Fatalf("应只请求腾讯 1 次、东财 1 次：腾讯 %d 东财 %d，返回 %d 只", f.hitsOf("tencent"), f.hitsOf("eastmoney"), len(r.Items))
+	}
+}
