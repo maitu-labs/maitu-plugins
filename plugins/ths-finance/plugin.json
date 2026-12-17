@@ -1,7 +1,7 @@
 {
   "name": "ths-finance",
   "kind": "dataset_source",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "protocolVersion": 2,
   "minHostVersion": "0.1.0",
   "provides": [
@@ -21,8 +21,9 @@
     {
       "key": "api_key",
       "label": "API Key",
-      "help": "在 https://fuyao.aicubes.cn/admin/ 用同花顺账号申请。不填时插件不发任何请求，同花顺相关模块整块隐藏",
-      "secret": true
+      "help": "在 https://fuyao.aicubes.cn/admin/ 用同花顺账号申请。填好之前插件不发任何请求，同花顺相关模块整块隐藏",
+      "secret": true,
+      "required": true
     },
     {
       "key": "rate_per_sec",
