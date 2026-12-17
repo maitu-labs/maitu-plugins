@@ -1,0 +1,354 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/mistquay/market-thermometer/main/docs/plugin-protocol/schema/manifest.schema.json",
+  "title": "plugin.json 插件清单",
+  "description": "v1 字段全部保留；protocolVersion、minHostVersion、provides、markets、maxBatch 为 v2 新增，均可省略，省略时按 v1 处理。builtin 由宿主设置，插件不要写。",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9_-]{1,40}$"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "metric_source",
+        "stock_source",
+        "fund_source",
+        "notifier",
+        "derived",
+        "strategy",
+        "broker",
+        "crypto_source",
+        "prediction_source",
+        "news_source",
+        "market_source",
+        "dataset_source"
+      ],
+      "description": "主类型；ID 为 kind/name"
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "label": {
+      "type": "string"
+    },
+    "author": {
+      "type": "string"
+    },
+    "category": {
+      "type": "string"
+    },
+    "uiModule": {
+      "type": "string"
+    },
+    "icon": {
+      "type": "string"
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "recommended": {
+      "type": "boolean"
+    },
+    "runtime": {
+      "type": "string",
+      "enum": [
+        "go",
+        "binary",
+        "python"
+      ]
+    },
+    "entry": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "metrics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[^ /\\\\]+$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "market": {
+            "type": "string"
+          },
+          "lagDays": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "能力名；v2 插件只有声明了的能力才会被调用"
+    },
+    "config": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "label": {
+            "type": "string"
+          },
+          "help": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "",
+              "number",
+              "bool"
+            ]
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "required": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "env": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[^=\\u0000\\s]+$"
+      },
+      "description": "允许继承的宿主环境变量名，不能以 MT_ 开头"
+    },
+    "builtin": {
+      "type": "boolean"
+    },
+    "protocolVersion": {
+      "type": "integer",
+      "enum": [
+        1,
+        2
+      ],
+      "description": "缺省 1。写 2 时宿主在 initialize 里发 protocol: 2 与 hostVersion"
+    },
+    "minHostVersion": {
+      "type": "string",
+      "pattern": "^v?\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$",
+      "description": "要求的最低主程序版本；主程序是开发版（dev、main-<sha>、nightly-*）时视为满足"
+    },
+    "provides": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "metric_source",
+          "stock_source",
+          "fund_source",
+          "notifier",
+          "derived",
+          "strategy",
+          "broker",
+          "crypto_source",
+          "prediction_source",
+          "news_source",
+          "market_source",
+          "dataset_source"
+        ]
+      },
+      "uniqueItems": true,
+      "description": "同一进程挂载的全部角色，须包含 kind；仅 v2"
+    },
+    "markets": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Z]{2,8}$",
+        "description": "市场代码，如 US、HK、CN"
+      },
+      "uniqueItems": true,
+      "description": "覆盖的市场；market_source 必填；仅 v2"
+    },
+    "maxBatch": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000,
+      "description": "quotes.snapshot / fundamentals.snapshot 单次最多代码数，缺省 50"
+    }
+  },
+  "required": [
+    "name",
+    "kind",
+    "version"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "market_source",
+              "dataset_source"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "protocolVersion": {
+            "const": 2
+          }
+        },
+        "required": [
+          "protocolVersion"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "provides"
+        ]
+      },
+      "then": {
+        "properties": {
+          "protocolVersion": {
+            "const": 2
+          }
+        },
+        "required": [
+          "protocolVersion"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "markets"
+        ]
+      },
+      "then": {
+        "properties": {
+          "protocolVersion": {
+            "const": 2
+          }
+        },
+        "required": [
+          "protocolVersion"
+        ]
+      }
+    }
+  ],
+  "examples": [
+    {
+      "name": "csv_source",
+      "kind": "metric_source",
+      "version": "0.1.0",
+      "runtime": "python",
+      "entry": "main.py",
+      "metrics": [
+        {
+          "id": "user.csv_demo",
+          "name": "CSV 示例指标"
+        }
+      ],
+      "config": [
+        {
+          "key": "path",
+          "label": "CSV 路径"
+        }
+      ]
+    },
+    {
+      "name": "us-market",
+      "kind": "market_source",
+      "version": "0.1.0",
+      "label": "美股行情",
+      "protocolVersion": 2,
+      "minHostVersion": "1.9.0",
+      "provides": [
+        "market_source"
+      ],
+      "markets": [
+        "US"
+      ],
+      "maxBatch": 50,
+      "runtime": "binary",
+      "capabilities": [
+        "meta",
+        "calendar",
+        "securities",
+        "search",
+        "quotes",
+        "bars.daily",
+        "bars.intraday",
+        "actions",
+        "fundamentals"
+      ],
+      "config": [
+        {
+          "key": "api_key",
+          "label": "API Key（可选）",
+          "secret": true
+        }
+      ]
+    },
+    {
+      "name": "ths-finance",
+      "kind": "dataset_source",
+      "version": "0.1.0",
+      "label": "同花顺金融数据",
+      "protocolVersion": 2,
+      "provides": [
+        "dataset_source",
+        "stock_source"
+      ],
+      "markets": [
+        "CN"
+      ],
+      "runtime": "binary",
+      "capabilities": [
+        "barsBatch"
+      ],
+      "config": [
+        {
+          "key": "api_key",
+          "label": "API Key",
+          "secret": true,
+          "required": true
+        }
+      ]
+    }
+  ]
+}

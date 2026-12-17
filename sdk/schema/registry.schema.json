@@ -1,0 +1,220 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/mistquay/market-thermometer-plugins/main/sdk/schema/registry.schema.json",
+  "title": "插件源索引 registry.json（schema 2）",
+  "description": "由 tools/registry-gen 从 GitHub Release 生成并用 minisign 签名（registry.json.minisig）。每个插件的 versions 按版本从新到旧排列，最多保留最近 5 个版本供回滚。为兼容只认 schema 1 的老主程序，每个插件同时平铺最新版本的 version 与 downloads。",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": 2
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9_-]{1,40}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string"
+    },
+    "serial": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "每次发布加 1；宿主记住每个源见过的最大 serial，拒绝更旧的索引（防回放）"
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "plugins": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/plugin"
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "id",
+    "name",
+    "serial",
+    "updatedAt",
+    "plugins"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "platform": {
+      "type": "string",
+      "pattern": "^(linux|windows|darwin)/(amd64|arm64)$"
+    },
+    "download": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "pattern": "^https://"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "url",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "downloads": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/platform"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/download"
+      },
+      "minProperties": 1
+    },
+    "version": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$"
+        },
+        "protocolVersion": {
+          "type": "integer",
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "minHostVersion": {
+          "type": "string",
+          "pattern": "^v?\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$"
+        },
+        "releasedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "notes": {
+          "type": "string",
+          "pattern": "^https://"
+        },
+        "downloads": {
+          "$ref": "#/$defs/downloads"
+        }
+      },
+      "required": [
+        "version",
+        "protocolVersion",
+        "releasedAt",
+        "downloads"
+      ],
+      "additionalProperties": false
+    },
+    "plugin": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z_]+/[a-z0-9_-]{1,40}$",
+          "description": "kind/name"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9_-]{1,40}$"
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "uiModule": {
+          "type": "string"
+        },
+        "icon": {
+          "type": "string"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "recommended": {
+          "type": "boolean"
+        },
+        "runtime": {
+          "const": "binary"
+        },
+        "protocolVersion": {
+          "type": "integer",
+          "enum": [
+            1,
+            2
+          ],
+          "description": "最新版本的协议版本"
+        },
+        "provides": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "markets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z]{2,8}$"
+          }
+        },
+        "versions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/version"
+          },
+          "minItems": 1,
+          "maxItems": 5
+        },
+        "version": {
+          "type": "string",
+          "description": "schema 1 兼容：最新版本号，等于 versions[0].version"
+        },
+        "downloads": {
+          "$ref": "#/$defs/downloads",
+          "description": "schema 1 兼容：最新版本的安装包，等于 versions[0].downloads"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "label",
+        "runtime",
+        "protocolVersion",
+        "versions",
+        "version",
+        "downloads"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,215 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/mistquay/market-thermometer/main/docs/plugin-protocol/schema/lifecycle.schema.json",
+  "title": "通用生命周期：initialize、shutdown、health.check",
+  "$defs": {
+    "initializeParams": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "integer",
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "hostVersion": {
+          "type": "string",
+          "description": "仅 protocol 2 时发送，如 v1.9.0 或 main-8bffea8"
+        },
+        "config": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "protocol",
+        "config"
+      ],
+      "additionalProperties": false,
+      "description": "宿主只对清单写了 protocolVersion: 2 的插件发 protocol 2 与 hostVersion；其余插件照旧只收到 {protocol: 1, config}。",
+      "examples": [
+        {
+          "protocol": 1,
+          "config": {
+            "path": "sample.csv"
+          }
+        },
+        {
+          "protocol": 2,
+          "hostVersion": "1.9.0",
+          "config": {}
+        }
+      ]
+    },
+    "initializeResult": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "integer",
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "markets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z]{2,8}$",
+            "description": "市场代码，如 US、HK、CN"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "description": "v2 插件回 protocolVersion: 2 与实际可用的能力、市场；回 {} 或 protocolVersion 1 的按 v1 处理。capabilities 省略时沿用清单。markets 只能是清单 markets 的子集。",
+      "examples": [
+        {},
+        {
+          "protocolVersion": 2,
+          "capabilities": [
+            "quotes",
+            "bars.daily"
+          ],
+          "markets": [
+            "US"
+          ]
+        }
+      ]
+    },
+    "shutdownParams": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "healthCheckParams": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false,
+      "examples": [
+        {}
+      ]
+    },
+    "healthCheckResult": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "degraded",
+            "down",
+            "not_configured"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "白话说明"
+        },
+        "unauthorized": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 200,
+          "description": "未获授权的能力或数据集"
+        },
+        "upstreams": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "host": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "requests": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "failures": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "forbidden": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "rateLimited": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "lastStatus": {
+                "type": "integer"
+              },
+              "lastMs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "lastAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "cooldownUntil": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "host"
+            ],
+            "additionalProperties": false,
+            "description": "计数是插件进程启动以来的累计值；宿主自己算增量并入数据健康统计（主机名记为 plugin:<插件名>/<host>）"
+          },
+          "maxItems": 50
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "additionalProperties": false,
+      "description": "所有 v2 插件都要实现。宿主每 60 秒对正在运行的插件查一次，打开数据健康页时读取最近一次结果。不要在这里发外部请求，只报告插件内已有的统计。",
+      "examples": [
+        {
+          "status": "ok",
+          "message": "三个上游正常",
+          "unauthorized": [],
+          "upstreams": [
+            {
+              "host": "query1.finance.yahoo.com",
+              "requests": 120,
+              "failures": 2,
+              "forbidden": 0,
+              "rateLimited": 0,
+              "lastStatus": 200,
+              "lastMs": 180,
+              "lastAt": "2026-12-17T14:40:00Z",
+              "cooldownUntil": null
+            }
+          ]
+        },
+        {
+          "status": "not_configured",
+          "message": "填写 API Key 后启用"
+        }
+      ]
+    }
+  }
+}

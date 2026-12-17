@@ -1,0 +1,1076 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/mistquay/market-thermometer/main/docs/plugin-protocol/schema/market_source.schema.json",
+  "title": "market_source：非 A 股市场包（美股、港股等）",
+  "description": "每个方法都带 market，且必须是清单 markets 之一。日线 date 为交易所当地日期；分钟 K 与报价时间为 Unix 毫秒。只有声明了对应能力（meta、calendar、securities、search、quotes、bars.daily、bars.intraday、actions、fundamentals）的方法才会被调用。宿主对返回值按不可信输入校验：数值必须有限且价格为正，时间按升序且不重复，代码必须是请求过的，条数不超过上限。",
+  "$defs": {
+    "market.meta.params": {
+      "type": "object",
+      "properties": {
+        "market": {
+          "type": "string",
+          "pattern": "^[A-Z]{2,8}$",
+          "description": "市场代码，如 US、HK、CN"
+        }
+      },
+      "required": [
+        "market"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "market": "US"
+        }
+      ]
+    },
+    "market.meta.result": {
+      "type": "object",
+      "properties": {
+        "market": {
+          "type": "string",
+          "pattern": "^[A-Z]{2,8}$",
+          "description": "市场代码，如 US、HK、CN"
+        },
+        "timezone": {
+          "type": "string",
+          "description": "IANA 时区"
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "open": {
+                "type": "string",
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "description": "HH:MM（交易所当地时间）"
+              },
+              "close": {
+                "type": "string",
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "description": "HH:MM（交易所当地时间）"
+              }
+            },
+            "required": [
+              "name",
+              "open",
+              "close"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 10
+        },
+        "lotSize": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "priceTicks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "below": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "tick": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            },
+            "required": [
+              "tick"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 20
+        },
+        "limitRule": {
+          "type": "string",
+          "enum": [
+            "none",
+            "percent"
+          ]
+        },
+        "limitPct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "sameDayExit": {
+          "type": "boolean"
+        },
+        "colorConvention": {
+          "type": "string",
+          "enum": [
+            "red_up",
+            "green_up"
+          ]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "dataLicense": {
+          "type": "string",
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "market",
+        "timezone",
+        "currency",
+        "sessions",
+        "lotSize",
+        "limitRule",
+        "sameDayExit",
+        "colorConvention"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "market": "US",
+          "timezone": "America/New_York",
+          "currency": "USD",
+          "sessions": [
+            {
+              "name": "pre",
+              "open": "04:00",
+              "close": "09:30"
+            },
+            {
+              "name": "regular",
+              "open": "09:30",
+              "close": "16:00"
+            },
+            {
+              "name": "post",
+              "open": "16:00",
+              "close": "20:00"
+            }
+          ],
+          "lotSize": 1,
+          "priceTicks": [
+            {
+              "below": 1,
+              "tick": 0.0001
+            },
+            {
+              "tick": 0.01
+            }
+          ],
+          "limitRule": "none",
+          "sameDayExit": true,
+          "colorConvention": "green_up",
+          "dataLicense": "非交易所授权数据"
+        }
+      ]
+    },
+    "market.calendar.params": {
+      "type": "object",
+      "properties": {
+        "market": {
+          "type": "string",
+          "pattern": "^[A-Z]{2,8}$",
+          "description": "市场代码，如 US、HK、CN"
+        },
+        "from": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "YYYY-MM-DD"
+        },
+        "to": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "YYYY-MM-DD"
+        }
+      },
+      "required": [
+        "market",
+        "from",
+        "to"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "market": "US",
+          "from": "2026-11-25",
+          "to": "2026-11-27"
+        }
+      ]
+    },
+    "market.calendar.result": {
+      "type": "object",
+      "properties": {
+        "days": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "date": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "YYYY-MM-DD"
+              },
+              "open": {
+                "type": "boolean"
+              },
+              "earlyClose": {
+                "type": "string",
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "description": "HH:MM（交易所当地时间）"
+              },
+              "note": {
+                "type": "string",
+                "maxLength": 100
+              }
+            },
+            "required": [
+              "date",
+              "open"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 1200
+        }
+      },
+      "required": [
+        "days"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "days": [
+            {
+              "date": "2026-11-25",
+              "open": true
+            },
+            {
+              "date": "2026-11-26",
+              "open": false,
+              "note": "感恩节"
+            },
+            {
+              "date": "2026-11-27",
+              "open": true,
+              "earlyClose": "13:00"
+            }
+          ]
+        }
+      ]
+    },
+    "securities.list.params": {
+      "type": "object",
+      "properties": {
+        "market": {
+          "type": "string",
+          "pattern": "^[A-Z]{2,8}$",
+          "description": "市场代码，如 US、HK、CN"
+        },
+        "cursor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "market"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "market": "US"
+        },
+        {
+          "market": "US",
+          "cursor": "page-2"
+        }
+      ]
+    },
+    "securities.list.result": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "symbol": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.\\-_^=]{0,31}$",
+                "description": "宿主统一写法，如 AAPL、BRK.B"
+              },
+              "exchange": {
+                "type": "string",
+                "maxLength": 40
+              },
+              "nameCn": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "nameEn": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "stock",
+                  "etf",
+                  "index",
+                  "adr",
+                  "fund",
+                  "other"
+                ]
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              },
+              "lot": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "delisted": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "symbol",
+              "type"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 20000
+        },
+        "nextCursor": {
+          "type": "string",
+          "description": "空或省略表示最后一页；宿主最多翻 50 页，游标重复即停止"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "items": [
+            {
+              "symbol": "AAPL",
+              "exchange": "NASDAQ",
+              "nameCn": "苹果",
+              "nameEn": "Apple Inc.",
+              "type": "stock",
+              "currency": "USD",
+              "lot": 1,
+              "delisted": false
+            }
+          ],
+          "nextCursor": "page-2"
+        }
+      ]
+    },
+    "securities.search.params": {
+      "type": "object",
+      "properties": {
+        "market": {
+          "type": "string",
+          "pattern": "^[A-Z]{2,8}$",
+          "description": "市场代码，如 US、HK、CN"
+        },
+        "q": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "market",
+        "q"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "market": "US",
+          "q": "苹果",
+          "limit": 10
+        }
+      ]
+    },
+    "securities.search.result": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "symbol": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.\\-_^=]{0,31}$",
+                "description": "宿主统一写法，如 AAPL、BRK.B"
+              },
+              "exchange": {
+                "type": "string",
+                "maxLength": 40
+              },
+              "nameCn": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "nameEn": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "stock",
+                  "etf",
+                  "index",
+                  "adr",
+                  "fund",
+                  "other"
+                ]
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              },
+              "lot": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "delisted": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "symbol",
+              "type"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "items": [
+            {
+              "symbol": "AAPL",
+              "exchange": "NASDAQ",
+              "nameCn": "苹果",
+              "type": "stock"
+            }
+          ]
+        }
+      ]
+    },
+    "quotes.snapshot.params": {
+      "type": "object",
+      "properties": {
+        "market": {
+          "type": "string",
+          "pattern": "^[A-Z]{2,8}$",
+          "description": "市场代码，如 US、HK、CN"
+        },
+        "symbols": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9.\\-_^=]{0,31}$",
+            "description": "宿主统一写法，如 AAPL、BRK.B"
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "description": "不超过清单 maxBatch（缺省 50）"
+        }
+      },
+      "required": [
+        "market",
+        "symbols"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "market": "US",
+          "symbols": [
+            "AAPL",
+            "QQQ"
+          ]
+        }
+      ]
+    },
+    "quotes.snapshot.result": {
+      "type": "object",
+      "properties": {
+        "asOf": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix 毫秒（UTC）"
+        },
+        "pollHintSec": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600,
+          "description": "建议的轮询间隔；宿主会夹在 3–300 秒之间"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "symbol": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.\\-_^=]{0,31}$",
+                "description": "宿主统一写法，如 AAPL、BRK.B"
+              },
+              "price": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "prevClose": {
+                "type": "number",
+                "minimum": 0
+              },
+              "open": {
+                "type": "number",
+                "minimum": 0
+              },
+              "high": {
+                "type": "number",
+                "minimum": 0
+              },
+              "low": {
+                "type": "number",
+                "minimum": 0
+              },
+              "volume": {
+                "type": "number",
+                "minimum": 0
+              },
+              "amount": {
+                "type": "number",
+                "minimum": 0
+              },
+              "ts": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Unix 毫秒（UTC）"
+              },
+              "delayed": {
+                "type": "boolean"
+              },
+              "delaySec": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "session": {
+                "type": "string",
+                "enum": [
+                  "pre",
+                  "regular",
+                  "post",
+                  "closed"
+                ]
+              },
+              "source": {
+                "type": "string",
+                "maxLength": 40
+              }
+            },
+            "required": [
+              "symbol",
+              "price",
+              "ts",
+              "delayed"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 1000
+        }
+      },
+      "required": [
+        "asOf",
+        "items"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "asOf": 1797542100000,
+          "pollHintSec": 15,
+          "items": [
+            {
+              "symbol": "AAPL",
+              "price": 326.57,
+              "prevClose": 327.68,
+              "open": 326.58,
+              "high": 328.5,
+              "low": 323.2,
+              "volume": 55218733,
+              "amount": 18006384033,
+              "ts": 1797454801000,
+              "delayed": false,
+              "delaySec": 0,
+              "session": "regular",
+              "source": "yahoo"
+            }
+          ]
+        }
+      ]
+    },
+    "bars.daily.params": {
+      "type": "object",
+      "properties": {
+        "market": {
+          "type": "string",
+          "pattern": "^[A-Z]{2,8}$",
+          "description": "市场代码，如 US、HK、CN"
+        },
+        "symbol": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9.\\-_^=]{0,31}$",
+          "description": "宿主统一写法，如 AAPL、BRK.B"
+        },
+        "from": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "YYYY-MM-DD"
+        },
+        "to": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "YYYY-MM-DD"
+        },
+        "adjust": {
+          "type": "string",
+          "enum": [
+            "none",
+            "forward",
+            "backward"
+          ]
+        }
+      },
+      "required": [
+        "market",
+        "symbol",
+        "from",
+        "to"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "market": "US",
+          "symbol": "AAPL",
+          "from": "2026-01-01",
+          "to": "2026-12-16",
+          "adjust": "none"
+        }
+      ]
+    },
+    "bars.daily.result": {
+      "type": "object",
+      "properties": {
+        "bars": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "date": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "YYYY-MM-DD"
+              },
+              "o": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "h": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "l": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "c": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "v": {
+                "type": "number",
+                "minimum": 0
+              },
+              "amount": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "date",
+              "o",
+              "h",
+              "l",
+              "c",
+              "v"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 20000
+        }
+      },
+      "required": [
+        "bars"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "bars": [
+            {
+              "date": "2026-12-15",
+              "o": 325.1,
+              "h": 329.0,
+              "l": 324.2,
+              "c": 327.68,
+              "v": 48123456,
+              "amount": 15790000000
+            },
+            {
+              "date": "2026-12-16",
+              "o": 326.58,
+              "h": 328.5,
+              "l": 323.2,
+              "c": 326.57,
+              "v": 55218733
+            }
+          ]
+        }
+      ]
+    },
+    "bars.intraday.params": {
+      "type": "object",
+      "properties": {
+        "market": {
+          "type": "string",
+          "pattern": "^[A-Z]{2,8}$",
+          "description": "市场代码，如 US、HK、CN"
+        },
+        "symbol": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9.\\-_^=]{0,31}$",
+          "description": "宿主统一写法，如 AAPL、BRK.B"
+        },
+        "period": {
+          "type": "string",
+          "enum": [
+            "1m",
+            "5m",
+            "15m",
+            "30m",
+            "60m"
+          ]
+        },
+        "from": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix 毫秒（UTC）"
+        },
+        "to": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix 毫秒（UTC）"
+        }
+      },
+      "required": [
+        "market",
+        "symbol",
+        "period",
+        "from",
+        "to"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "market": "US",
+          "symbol": "AAPL",
+          "period": "1m",
+          "from": 1797431400000,
+          "to": 1797454800000
+        }
+      ]
+    },
+    "bars.intraday.result": {
+      "type": "object",
+      "properties": {
+        "bars": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Unix 毫秒（UTC）"
+              },
+              "o": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "h": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "l": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "c": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "v": {
+                "type": "number",
+                "minimum": 0
+              },
+              "amount": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "t",
+              "o",
+              "h",
+              "l",
+              "c",
+              "v"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 50000
+        }
+      },
+      "required": [
+        "bars"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "bars": [
+            {
+              "t": 1797431460000,
+              "o": 326.6,
+              "h": 326.9,
+              "l": 326.4,
+              "c": 326.8,
+              "v": 120345
+            }
+          ]
+        }
+      ]
+    },
+    "corporate.actions.params": {
+      "type": "object",
+      "properties": {
+        "market": {
+          "type": "string",
+          "pattern": "^[A-Z]{2,8}$",
+          "description": "市场代码，如 US、HK、CN"
+        },
+        "symbol": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9.\\-_^=]{0,31}$",
+          "description": "宿主统一写法，如 AAPL、BRK.B"
+        },
+        "from": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "YYYY-MM-DD"
+        }
+      },
+      "required": [
+        "market",
+        "symbol",
+        "from"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "market": "US",
+          "symbol": "AAPL",
+          "from": "2020-01-01"
+        }
+      ]
+    },
+    "corporate.actions.result": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "exDate": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "YYYY-MM-DD"
+              },
+              "split": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "新股数/旧股数，4 表示 1 拆 4"
+              },
+              "cashDiv": {
+                "type": "number",
+                "minimum": 0,
+                "description": "每股现金分红"
+              }
+            },
+            "required": [
+              "exDate"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 2000
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "items": [
+            {
+              "exDate": "2020-08-31",
+              "split": 4
+            },
+            {
+              "exDate": "2026-11-10",
+              "cashDiv": 0.26
+            }
+          ]
+        }
+      ]
+    },
+    "fundamentals.snapshot.params": {
+      "type": "object",
+      "properties": {
+        "market": {
+          "type": "string",
+          "pattern": "^[A-Z]{2,8}$",
+          "description": "市场代码，如 US、HK、CN"
+        },
+        "symbols": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9.\\-_^=]{0,31}$",
+            "description": "宿主统一写法，如 AAPL、BRK.B"
+          },
+          "minItems": 1,
+          "maxItems": 1000
+        }
+      },
+      "required": [
+        "market",
+        "symbols"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "market": "US",
+          "symbols": [
+            "AAPL"
+          ]
+        }
+      ]
+    },
+    "fundamentals.snapshot.result": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "symbol": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.\\-_^=]{0,31}$",
+                "description": "宿主统一写法，如 AAPL、BRK.B"
+              },
+              "marketCap": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "peTtm": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "pb": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "dividendYield": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "asOf": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "YYYY-MM-DD"
+              }
+            },
+            "required": [
+              "symbol"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 1000
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "items": [
+            {
+              "symbol": "AAPL",
+              "marketCap": 4850000000000.0,
+              "peTtm": 39.2,
+              "pb": 58.1,
+              "dividendYield": 0.0032,
+              "asOf": "2026-12-16"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
