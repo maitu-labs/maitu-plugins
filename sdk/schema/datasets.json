@@ -41,6 +41,18 @@
           "required": true,
           "maxLen": 2000,
           "label": "原因"
+        },
+        {
+          "name": "keywords",
+          "type": "string",
+          "maxLen": 200,
+          "label": "关键词（、分隔）"
+        },
+        {
+          "name": "sourceId",
+          "type": "string",
+          "maxLen": 40,
+          "label": "来源记录 ID（去重用）"
         }
       ]
     },
@@ -96,6 +108,318 @@
           "type": "string",
           "maxLen": 40,
           "label": "名称"
+        }
+      ]
+    },
+    {
+      "id": "cn.financial_indicators",
+      "label": "财务指标",
+      "market": "CN",
+      "maxRows": 2000,
+      "fields": [
+        {
+          "name": "code",
+          "type": "code6",
+          "required": true,
+          "label": "代码"
+        },
+        {
+          "name": "periodEnd",
+          "type": "date",
+          "required": true,
+          "label": "报告期末"
+        },
+        {
+          "name": "totalAssetsGrowth",
+          "type": "number",
+          "label": "总资产增长率（%）"
+        },
+        {
+          "name": "netProfitYoy",
+          "type": "number",
+          "label": "净利润同比增长率（%）"
+        },
+        {
+          "name": "revenueYoy",
+          "type": "number",
+          "label": "营业收入同比增长率（%）"
+        },
+        {
+          "name": "operatingProfitYoy",
+          "type": "number",
+          "label": "营业利润同比增长率（%）"
+        },
+        {
+          "name": "grossMargin",
+          "type": "number",
+          "label": "销售毛利率（%）"
+        },
+        {
+          "name": "netMargin",
+          "type": "number",
+          "label": "销售净利率（%）"
+        },
+        {
+          "name": "roa",
+          "type": "number",
+          "label": "总资产收益率（%）"
+        },
+        {
+          "name": "roe",
+          "type": "number",
+          "label": "净资产收益率（加权，%）"
+        },
+        {
+          "name": "roeDeducted",
+          "type": "number",
+          "label": "扣非加权净资产收益率（%）"
+        },
+        {
+          "name": "currentRatio",
+          "type": "number",
+          "label": "流动比率"
+        },
+        {
+          "name": "quickRatio",
+          "type": "number",
+          "label": "速动比率"
+        },
+        {
+          "name": "debtRatio",
+          "type": "number",
+          "label": "资产负债率（%）"
+        },
+        {
+          "name": "cashRatio",
+          "type": "number",
+          "label": "现金比率（%）"
+        },
+        {
+          "name": "interestCoverage",
+          "type": "number",
+          "label": "已获利息倍数（倍）"
+        },
+        {
+          "name": "longTermDebtEquity",
+          "type": "number",
+          "label": "长期负债权益比率"
+        },
+        {
+          "name": "totalAssetTurnover",
+          "type": "number",
+          "label": "总资产周转率（次）"
+        },
+        {
+          "name": "inventoryTurnover",
+          "type": "number",
+          "label": "存货周转率（次）"
+        },
+        {
+          "name": "currentAssetTurnover",
+          "type": "number",
+          "label": "流动资产周转率（次）"
+        },
+        {
+          "name": "receivableTurnover",
+          "type": "number",
+          "label": "应收账款周转率（次）"
+        },
+        {
+          "name": "cashOperatingIndex",
+          "type": "number",
+          "label": "现金营运指数"
+        },
+        {
+          "name": "salesCashRatio",
+          "type": "number",
+          "label": "销售现金比率"
+        },
+        {
+          "name": "profitCashContent",
+          "type": "number",
+          "label": "净利润现金含量"
+        },
+        {
+          "name": "operatingCashGrowth",
+          "type": "number",
+          "label": "经营现金流量净额增长率（%）"
+        },
+        {
+          "name": "cashInvestRatio",
+          "type": "number",
+          "label": "现金满足投资比率"
+        }
+      ]
+    },
+    {
+      "id": "cn.financials",
+      "label": "财务报表（合并报表主要科目）",
+      "market": "CN",
+      "maxRows": 2000,
+      "fields": [
+        {
+          "name": "code",
+          "type": "code6",
+          "required": true,
+          "label": "代码"
+        },
+        {
+          "name": "periodEnd",
+          "type": "date",
+          "required": true,
+          "label": "报告期末"
+        },
+        {
+          "name": "period",
+          "type": "string",
+          "maxLen": 10,
+          "label": "口径（annual / quarterly）"
+        },
+        {
+          "name": "fiscalYear",
+          "type": "int",
+          "label": "财年"
+        },
+        {
+          "name": "fiscalPeriod",
+          "type": "string",
+          "maxLen": 4,
+          "label": "报告期（FY / Q1–Q4）"
+        },
+        {
+          "name": "reportDate",
+          "type": "date",
+          "label": "披露日"
+        },
+        {
+          "name": "revenue",
+          "type": "number",
+          "label": "营业收入（元）"
+        },
+        {
+          "name": "operatingCost",
+          "type": "number",
+          "label": "营业成本（元）"
+        },
+        {
+          "name": "totalOperatingCost",
+          "type": "number",
+          "label": "营业总成本（元）"
+        },
+        {
+          "name": "sellingExpense",
+          "type": "number",
+          "label": "销售费用（元）"
+        },
+        {
+          "name": "adminExpense",
+          "type": "number",
+          "label": "管理费用（元）"
+        },
+        {
+          "name": "rdExpense",
+          "type": "number",
+          "label": "研发费用（元）"
+        },
+        {
+          "name": "operatingProfit",
+          "type": "number",
+          "label": "营业利润（元）"
+        },
+        {
+          "name": "interestExpense",
+          "type": "number",
+          "label": "利息费用（元）"
+        },
+        {
+          "name": "totalProfit",
+          "type": "number",
+          "label": "利润总额（元）"
+        },
+        {
+          "name": "incomeTax",
+          "type": "number",
+          "label": "所得税费用（元）"
+        },
+        {
+          "name": "netProfit",
+          "type": "number",
+          "label": "净利润（元）"
+        },
+        {
+          "name": "parentNetProfit",
+          "type": "number",
+          "label": "归母净利润（元）"
+        },
+        {
+          "name": "basicEps",
+          "type": "number",
+          "label": "基本每股收益（元/股）"
+        },
+        {
+          "name": "totalAssets",
+          "type": "number",
+          "label": "资产总计（元）"
+        },
+        {
+          "name": "currentAssets",
+          "type": "number",
+          "label": "流动资产合计（元）"
+        },
+        {
+          "name": "nonCurrentAssets",
+          "type": "number",
+          "label": "非流动资产合计（元）"
+        },
+        {
+          "name": "cash",
+          "type": "number",
+          "label": "货币资金（元）"
+        },
+        {
+          "name": "accountsReceivable",
+          "type": "number",
+          "label": "应收账款（元）"
+        },
+        {
+          "name": "totalLiabilities",
+          "type": "number",
+          "label": "负债合计（元）"
+        },
+        {
+          "name": "equity",
+          "type": "number",
+          "label": "所有者权益合计（元）"
+        },
+        {
+          "name": "operatingCashFlow",
+          "type": "number",
+          "label": "经营活动现金流量净额（元）"
+        },
+        {
+          "name": "investingCashFlow",
+          "type": "number",
+          "label": "投资活动现金流量净额（元）"
+        },
+        {
+          "name": "financingCashFlow",
+          "type": "number",
+          "label": "筹资活动现金流量净额（元）"
+        },
+        {
+          "name": "capex",
+          "type": "number",
+          "label": "购建长期资产支付的现金（元）"
+        },
+        {
+          "name": "dividendInterestPaid",
+          "type": "number",
+          "label": "分配股利、利润或偿付利息支付的现金（元）"
+        },
+        {
+          "name": "netCashChange",
+          "type": "number",
+          "label": "现金及现金等价物净增加额（元）"
         }
       ]
     },
@@ -184,6 +508,21 @@
           "name": "floatMv",
           "type": "number",
           "label": "流通市值（元）"
+        },
+        {
+          "name": "maxSealAmount",
+          "type": "number",
+          "label": "峰值封单额（元）"
+        },
+        {
+          "name": "isSt",
+          "type": "bool",
+          "label": "是否 ST"
+        },
+        {
+          "name": "isNew",
+          "type": "bool",
+          "label": "是否未开板新股"
         }
       ]
     },
@@ -272,6 +611,21 @@
           "name": "floatMv",
           "type": "number",
           "label": "流通市值（元）"
+        },
+        {
+          "name": "maxSealAmount",
+          "type": "number",
+          "label": "峰值封单额（元）"
+        },
+        {
+          "name": "isSt",
+          "type": "bool",
+          "label": "是否 ST"
+        },
+        {
+          "name": "isNew",
+          "type": "bool",
+          "label": "是否未开板新股"
         }
       ]
     },
@@ -310,6 +664,11 @@
           "type": "string",
           "maxLen": 500,
           "label": "原因"
+        },
+        {
+          "name": "sealNextDay",
+          "type": "bool",
+          "label": "次一交易日是否继续封板"
         }
       ]
     },
@@ -354,6 +713,31 @@
           "name": "maxBoard",
           "type": "int",
           "label": "最高连板"
+        },
+        {
+          "name": "touchedLimitUp",
+          "type": "int",
+          "label": "触及涨停家数（封板率的分母）"
+        },
+        {
+          "name": "promotion2",
+          "type": "number",
+          "label": "二板晋级率（0–1）"
+        },
+        {
+          "name": "promotion3",
+          "type": "number",
+          "label": "三板晋级率（0–1）"
+        },
+        {
+          "name": "promotion4",
+          "type": "number",
+          "label": "四板晋级率（0–1）"
+        },
+        {
+          "name": "promotion5Plus",
+          "type": "number",
+          "label": "五板及以上晋级率（0–1）"
         }
       ]
     },
@@ -442,6 +826,21 @@
           "name": "floatMv",
           "type": "number",
           "label": "流通市值（元）"
+        },
+        {
+          "name": "maxSealAmount",
+          "type": "number",
+          "label": "峰值封单额（元）"
+        },
+        {
+          "name": "isSt",
+          "type": "bool",
+          "label": "是否 ST"
+        },
+        {
+          "name": "isNew",
+          "type": "bool",
+          "label": "是否未开板新股"
         }
       ]
     }
