@@ -275,8 +275,9 @@ func TestManifestMatchesSchema(t *testing.T) {
 		Capabilities   []string `json:"capabilities"`
 		MinHostVersion string   `json:"minHostVersion"`
 		Config         []struct {
-			Key    string `json:"key"`
-			Secret bool   `json:"secret"`
+			Key      string `json:"key"`
+			Secret   bool   `json:"secret"`
+			Required bool   `json:"required"`
 		} `json:"config"`
 	}
 	_ = json.Unmarshal(manifest, &m)
@@ -291,6 +292,10 @@ func TestManifestMatchesSchema(t *testing.T) {
 	}
 	if m.Config[0].Key != "api_key" || !m.Config[0].Secret {
 		t.Fatal("api_key 必须是 secret 字段")
+	}
+	// 宿主按 required 在配置对话框标“*”，没填时卡片写“待填写设置”（主程序重启后插件还没跑过时也一样）。
+	if !m.Config[0].Required {
+		t.Fatal("api_key 必须标 required")
 	}
 }
 
