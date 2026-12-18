@@ -45,7 +45,7 @@ const (
 	maxDumpBytes  = 8 << 30
 	retryAfterErr = 30 * time.Minute // 刷新失败后多久再试
 	adjustMaxAge  = 20 * time.Hour
-	refreshHour   = 18 // 每天 18:00（上海）之后认为当天的增量已经发布（T3 核实实际更新时间后再调）
+	refreshHour   = 18 // 每天 18:00（上海）之后认为当天的增量已经发布（T3 实测 2026-12-18：15:02 只到前一天，18:32 已含当天）
 	fullFileName  = "daily-k.parquet"
 	tenDFileName  = "daily-k-10d.parquet"
 	adjFileName   = "adjustment-factors.parquet"

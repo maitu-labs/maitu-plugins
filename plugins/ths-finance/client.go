@@ -24,6 +24,11 @@ const (
 	maxBody          = 64 << 20         // 单个 JSON 响应上限
 	rateLimitPause   = 10 * time.Minute // 退避 3 次后仍被限流：冷却时长
 	defaultPerSecond = 2.0
+	// requestTimeout 是单次 JSON 请求的超时。T3 实测（2026-12-18 盘中）：正常 0.15–0.6 秒，上游 504 约 6 秒返回。
+	// 宿主一次 dataset.fetch 总共 60 秒，遇到 -32003 时在里面最多试 4 次、退避 1+3+10 秒，超过 60 秒就结束插件进程
+	// （原来 30 秒时实测出现过）。插件只有一个工作进程，排队等待也算在这 60 秒里，所以留足余量：
+	// 8 秒时 4 次尝试加退避最多 46 秒。Parquet 下载用另一个客户端，不受影响。
+	requestTimeout = 8 * time.Second
 )
 
 // 被限流（4001 / HTTP 429）时的退避间隔：1、2、4 秒，最多重试 3 次。
@@ -112,7 +117,7 @@ func newClient(base, key string, perSecond float64, transport http.RoundTripper,
 		base:    strings.TrimRight(base, "/"),
 		host:    u.Hostname(),
 		key:     key,
-		http:    &http.Client{Transport: transport, Timeout: 30 * time.Second},
+		http:    &http.Client{Transport: transport, Timeout: requestTimeout},
 		limiter: mtplugin.NewLimiter(perSecond*60, burst),
 		health:  health,
 		auth:    auth,
@@ -137,9 +142,13 @@ func (c *client) get(ctx context.Context, path string, q url.Values, capability 
 		}
 		env, status, err := c.do(ctx, path, q)
 		if err != nil {
+			if ctx.Err() == nil {
+				logf("同花顺 %s 请求失败：%s", path, err.Error()) // 错误信息里没有地址和 Key，只有原因
+			}
 			return err
 		}
 		if status == http.StatusTooManyRequests || env.Code == 4001 {
+			logf("同花顺 %s 被限流（HTTP %d，code %d，第 %d 次）%s", path, status, env.Code, attempt+1, requestTag(env.RequestID))
 			if attempt >= len(rateLimitBackoff) {
 				until := c.now().Add(rateLimitPause)
 				c.pause.set(until)
@@ -152,6 +161,8 @@ func (c *client) get(ctx context.Context, path string, q url.Values, capability 
 			continue
 		}
 		if env.Code != 0 {
+			// 失败一律记一行（插件页可见最近 50 行）：接口路径、业务码、请求标识，便于按请求标识向同花顺排查。
+			logf("同花顺 %s 返回 code %d%s", path, env.Code, requestTag(env.RequestID))
 			return c.mapCode(env, capability)
 		}
 		c.auth.ok(capability)

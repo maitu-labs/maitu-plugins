@@ -255,6 +255,10 @@ func TestLadderAndStats(t *testing.T) {
 	if _, rows := h.fetch(map[string]any{"dataset": dsLadder, "date": "2025-06-19"}); len(rows) != 0 {
 		t.Fatalf("其他日期应为空：%v", rows)
 	}
+	// 请求的那天没有数据时记一行诊断日志（只有上游给的日期），便于在插件页查原因。
+	if logs := h.logs.String(); !strings.Contains(logs, "连板天梯：上游给了 1 天（20250620），没有 2025-06-19 的数据") {
+		t.Fatalf("天梯没有请求日期时应记诊断日志：%s", logs)
+	}
 
 	_, rows = h.fetch(map[string]any{"dataset": dsStats, "date": "2026-10-12"})
 	if q := h.up.lastQuery("/api/a-share/special-data/limit-up-statistics"); q != "date=2026-10-12" {

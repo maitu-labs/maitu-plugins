@@ -321,6 +321,17 @@ func fetchLadder(ctx context.Context, c *client, req fetchReq) (fetchResult, err
 			}
 		}
 	}
+	if len(res.Rows) == 0 && req.Date != "" {
+		// T3 实测（2026-12-18）：真 Key 下当天和前一天的天梯都解析出 0 行，原因要看上游实际给了哪些日期（只记日期，不记内容）。
+		var dates []string
+		for _, day := range data.Item {
+			dates = append(dates, clip(strings.TrimSpace(day.Date), 12))
+		}
+		if len(dates) > 6 {
+			dates = append(dates[:3], append([]string{"…"}, dates[len(dates)-3:]...)...)
+		}
+		logf("连板天梯：上游给了 %d 天（%s），没有 %s 的数据", len(data.Item), strings.Join(dates, ","), req.Date)
+	}
 	return res, nil
 }
 
