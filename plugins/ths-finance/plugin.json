@@ -1,7 +1,7 @@
 {
   "name": "ths-finance",
   "kind": "dataset_source",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "protocolVersion": 2,
   "minHostVersion": "0.1.0",
   "provides": [
