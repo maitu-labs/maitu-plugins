@@ -185,3 +185,15 @@ func TestTransportFailures(t *testing.T) {
 	}
 	h.assertNoSecretsInLogs()
 }
+
+// 宿主一次 dataset.fetch 总共 60 秒，遇到 -32003 时在里面最多试 4 次、退避 1+3+10 秒；
+// 单次请求超时要让 4 次尝试都落在 60 秒内，否则上游一慢宿主就结束插件进程（T3 实测 2026-12-18 盘中出现过）。
+func TestRequestTimeoutFitsHostBudget(t *testing.T) {
+	const hostBudget = 60 * time.Second
+	if 4*requestTimeout+(1+3+10)*time.Second >= hostBudget {
+		t.Fatalf("单次请求超时 %v 太长：4 次尝试加宿主退避会超过 %v", requestTimeout, hostBudget)
+	}
+	if c := newClient("https://example.invalid", testKey, 2, http.DefaultTransport, mtplugin.NewHealth(), &authTracker{}, &pauseGate{}); c.http.Timeout != requestTimeout {
+		t.Fatalf("JSON 请求用 requestTimeout：%v", c.http.Timeout)
+	}
+}

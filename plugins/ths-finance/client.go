@@ -24,6 +24,10 @@ const (
 	maxBody          = 64 << 20         // 单个 JSON 响应上限
 	rateLimitPause   = 10 * time.Minute // 退避 3 次后仍被限流：冷却时长
 	defaultPerSecond = 2.0
+	// requestTimeout 是单次 JSON 请求的超时。T3 实测（2026-12-18 盘中）：正常 0.15–0.6 秒，上游 504 约 6 秒返回。
+	// 宿主一次 dataset.fetch 总共 60 秒，遇到 -32003 时在里面最多试 4 次、退避 1+3+10 秒，超过 60 秒就结束插件进程
+	// （原来 30 秒时实测出现过）。10 秒时 4 次尝试加退避最多 54 秒。Parquet 下载用另一个客户端，不受影响。
+	requestTimeout = 10 * time.Second
 )
 
 // 被限流（4001 / HTTP 429）时的退避间隔：1、2、4 秒，最多重试 3 次。
@@ -112,7 +116,7 @@ func newClient(base, key string, perSecond float64, transport http.RoundTripper,
 		base:    strings.TrimRight(base, "/"),
 		host:    u.Hostname(),
 		key:     key,
-		http:    &http.Client{Transport: transport, Timeout: 30 * time.Second},
+		http:    &http.Client{Transport: transport, Timeout: requestTimeout},
 		limiter: mtplugin.NewLimiter(perSecond*60, burst),
 		health:  health,
 		auth:    auth,
