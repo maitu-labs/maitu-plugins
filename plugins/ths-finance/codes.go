@@ -79,13 +79,16 @@ func dayMs(t time.Time) int64 {
 func msDate(ms int64) string { return time.UnixMilli(ms).In(shanghai).Format(time.DateOnly) }
 func msTime(ms int64) string { return time.UnixMilli(ms).In(shanghai).Format(time.TimeOnly) }
 
-// compactDate 把 20250620 转成 2025-06-20。
+// compactDate 把 20250620 或 2025-06-20 统一成 2025-06-20。文档示例是前一种，
+// 真 Key 实测（2026-12-18，连板天梯 item[].date）上游实际给的是后一种，两种都认。
 func compactDate(s string) (string, bool) {
-	t, err := time.Parse("20060102", strings.TrimSpace(s))
-	if err != nil {
-		return "", false
+	s = strings.TrimSpace(s)
+	for _, layout := range []string{"20060102", time.DateOnly} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.Format(time.DateOnly), true
+		}
 	}
-	return t.Format(time.DateOnly), true
+	return "", false
 }
 
 // hhmm 校验 HH:MM / HH:MM:SS；格式不对时丢掉这个字段（宿主遇到坏时间会整页拒绝）。
