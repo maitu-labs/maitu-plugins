@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -62,6 +63,9 @@ func TestUpstreamCodesMapToProtocolErrors(t *testing.T) {
 				t.Errorf("数据未就绪要回普通错误而不是空行：%s", r.Error.Message)
 			}
 		}
+		if logs := h.logs.String(); !strings.Contains(logs, poolPath) || !strings.Contains(logs, fmt.Sprintf("code %d", c.code)) || !strings.Contains(logs, "请求标识 req-") {
+			t.Errorf("code %d：失败要记一行日志（接口路径、业务码、请求标识）：%s", c.code, logs)
+		}
 		if c.want == mtplugin.CodeUpstreamUnavailable && len(h.sleeps) != 0 {
 			t.Errorf("5xxx 由宿主退避重试，插件内部不再重试：%v", h.sleeps)
 		}
@@ -102,6 +106,9 @@ func TestRateLimitBackoffThenCooldown(t *testing.T) {
 		want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}
 		if !slices.Equal(h.sleeps, want) || h.up.count(poolPath) != 4 {
 			t.Fatalf("%s：应按 1、2、4 秒退避后再试 3 次：sleeps=%v 请求 %d 次", mode, h.sleeps, h.up.count(poolPath))
+		}
+		if n := strings.Count(h.logs.String(), "同花顺 "+poolPath+" 被限流"); n != 4 {
+			t.Fatalf("%s：每次被限流都要记一行日志（T3 探测 QPS 时按它找第一次 4001），实际 %d 行：%s", mode, n, h.logs.String())
 		}
 		// 冷却期内不再发请求，直接回 -32029（剩余秒数）。
 		h.now = h.now.Add(4 * time.Minute)
@@ -168,4 +175,13 @@ func TestTransportFailures(t *testing.T) {
 	if rep := h.health(); rep.Status != mtplugin.StatusDown {
 		t.Fatalf("唯一的上游最近一次失败时应为 down：%+v", rep)
 	}
+	// 每次失败都记一行（插件页可见），只有接口路径和原因，不带查询参数、完整地址和 Key。
+	logs := h.logs.String()
+	if strings.Count(logs, "同花顺 "+poolPath+" 请求失败") < 3 {
+		t.Fatalf("网络与格式错误应记日志：%s", logs)
+	}
+	if strings.Contains(logs, "date_ms") || strings.Contains(logs, "http://") {
+		t.Fatalf("日志不能带查询参数或完整地址：%s", logs)
+	}
+	h.assertNoSecretsInLogs()
 }

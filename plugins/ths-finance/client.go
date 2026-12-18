@@ -137,9 +137,13 @@ func (c *client) get(ctx context.Context, path string, q url.Values, capability 
 		}
 		env, status, err := c.do(ctx, path, q)
 		if err != nil {
+			if ctx.Err() == nil {
+				logf("同花顺 %s 请求失败：%s", path, err.Error()) // 错误信息里没有地址和 Key，只有原因
+			}
 			return err
 		}
 		if status == http.StatusTooManyRequests || env.Code == 4001 {
+			logf("同花顺 %s 被限流（HTTP %d，code %d，第 %d 次）%s", path, status, env.Code, attempt+1, requestTag(env.RequestID))
 			if attempt >= len(rateLimitBackoff) {
 				until := c.now().Add(rateLimitPause)
 				c.pause.set(until)
@@ -152,6 +156,8 @@ func (c *client) get(ctx context.Context, path string, q url.Values, capability 
 			continue
 		}
 		if env.Code != 0 {
+			// 失败一律记一行（插件页可见最近 50 行）：接口路径、业务码、请求标识，便于按请求标识向同花顺排查。
+			logf("同花顺 %s 返回 code %d%s", path, env.Code, requestTag(env.RequestID))
 			return c.mapCode(env, capability)
 		}
 		c.auth.ok(capability)
