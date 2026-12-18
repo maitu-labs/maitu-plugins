@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"math"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -255,6 +256,18 @@ func TestLadderAndStats(t *testing.T) {
 	if _, rows := h.fetch(map[string]any{"dataset": dsLadder, "date": "2025-06-19"}); len(rows) != 0 {
 		t.Fatalf("其他日期应为空：%v", rows)
 	}
+	// 真 Key 实测：上游天梯的日期是 2026-12-18 这种带横杠的写法（文档示例是 20250620），同样要认。
+	h.up.handle("/api/a-share/special-data/limit-up-ladder", func(w http.ResponseWriter, _ *http.Request) {
+		writeEnvelope(w, 0, map[string]any{"timestamp": 1797500000000, "item": []map[string]any{{
+			"date": "2026-12-18", "boards": map[string]any{"three_board": []map[string]any{
+				{"thscode": "600877.SH", "ticker": "600877", "name": "电科芯片", "board_num": 3, "seal_nextday": nil},
+			}},
+		}}})
+	})
+	if _, rows := h.fetch(map[string]any{"dataset": dsLadder, "date": "2026-12-18"}); len(rows) != 1 || str(rows[0]["code"]) != "600877" || num(rows[0]["boardCount"]) != 3 {
+		t.Fatalf("带横杠日期的天梯：%v", rows)
+	}
+	h.up.handle("/api/a-share/special-data/limit-up-ladder", nil)
 	// 请求的那天没有数据时记一行诊断日志（只有上游给的日期），便于在插件页查原因。
 	if logs := h.logs.String(); !strings.Contains(logs, "连板天梯：上游给了 1 天（20250620），没有 2025-06-19 的数据") {
 		t.Fatalf("天梯没有请求日期时应记诊断日志：%s", logs)
@@ -412,8 +425,15 @@ func TestCodeHelpers(t *testing.T) {
 	if _, ok := thsCode("60051"); ok {
 		t.Fatal("5 位代码应拒绝")
 	}
-	if d, ok := compactDate("20250620"); !ok || d != "2025-06-20" {
-		t.Fatal(d)
+	for _, in := range []string{"20250620", "2025-06-20", " 2025-06-20 "} {
+		if d, ok := compactDate(in); !ok || d != "2025-06-20" {
+			t.Fatalf("%q → %q", in, d)
+		}
+	}
+	for _, in := range []string{"", "2025/06/20", "2025-6-20", "250620"} {
+		if _, ok := compactDate(in); ok {
+			t.Fatalf("%q 应拒绝", in)
+		}
 	}
 	for in, want := range map[string]string{"2025-1": "2025-03-31", "2024-4": "2024-12-31"} {
 		if got, ok := reportPeriodEnd(in); !ok || got != want {
