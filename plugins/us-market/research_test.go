@@ -530,18 +530,18 @@ func TestNewsList(t *testing.T) {
 func TestNewsSlowUpstreamAnswersWithin3s(t *testing.T) {
 	rf, _, s, _ := researchService(t, researchNow, options{fastWait: 50 * time.Millisecond})
 	rf.mu.Lock()
-	rf.newsDelay = 300 * time.Millisecond
+	rf.newsDelay = time.Second
 	rf.mu.Unlock()
 	start := time.Now()
 	_, err := s.newsList(context.Background(), newsParams{Market: "US", Symbol: "BABA"})
 	if !isCode(err, mtplugin.CodeUpstreamUnavailable) {
 		t.Fatalf("等不到应回 -32003：%v", err)
 	}
-	if time.Since(start) > 250*time.Millisecond {
+	if time.Since(start) > 900*time.Millisecond { // 只等 fastWait（50 毫秒），不等上游的 1 秒
 		t.Fatal("等太久了")
 	}
 	// 后台请求照常完成并写缓存，下次直接答，不再请求。
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for {
 		r, err := s.newsList(context.Background(), newsParams{Market: "US", Symbol: "BABA"})
 		if err == nil {

@@ -15,6 +15,7 @@ import (
 // 东财美股 F10 主要指标：datacenter.eastmoney.com/securities/api/data/v1/get?reportName=RPT_USF10_FN_GMAININDICATOR
 // （和 A 股研报用的 datacenter-web 不是同一个主机）。实测（2026-12-21）：
 //   - 按 SECURITY_CODE 过滤即可，不用管交易所后缀（AAPL.O、BABA.N、ACU.A）。
+//     类股（BRK.B）按 BRK_B、BRK.B、BRK-B 都查不到（9201），按“没有”处理。
 //   - 同一报告期有多行：DATE_TYPE 为“单季报”（单季）、“年报”（全年）、“累计季报”（年初至今累计）等。
 //     只交回单季（Q）和全年（FY），其余分不清口径的不返回。AAPL 2026-09-26：单季营收 1144.77 亿、全年 4788.34 亿。
 //   - 币种跟着数据走（CURRENCY_ABBR：BABA 为 CNY）。同比、ROE、毛利率是百分数；单季行的 ROE 是单季的，不年化。
