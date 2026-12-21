@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/mistquay/market-thermometer/main/docs/plugin-protocol/schema/market_source.schema.json",
   "title": "market_source：非 A 股市场包（美股、港股等）",
-  "description": "每个方法都带 market，且必须是清单 markets 之一。日线 date 为交易所当地日期；分钟 K 与报价时间为 Unix 毫秒。只有声明了对应能力（meta、calendar、securities、search、quotes、bars.daily、bars.intraday、actions、fundamentals）的方法才会被调用。宿主对返回值按不可信输入校验：数值必须有限且价格为正，时间按升序且不重复，代码必须是请求过的，条数不超过上限。",
+  "description": "每个方法都带 market，且必须是清单 markets 之一。日线 date 为交易所当地日期；分钟 K 与报价时间为 Unix 毫秒。只有声明了对应能力（meta、calendar、securities、search、quotes、bars.daily、bars.intraday、actions、fundamentals，以及 v8 新增的 events、estimates、news、financials）的方法才会被调用；新增能力只扩不改，协议版本仍是 2，老主程序不认识新能力名时不调用、不报错。新增的四个方法一律先答缓存（单次不超过 3 秒）。宿主对返回值按不可信输入校验：数值必须有限且价格为正，时间按升序且不重复，代码必须是请求过的，条数不超过上限。",
   "$defs": {
     "market.meta.params": {
       "type": "object",
@@ -1067,6 +1067,750 @@
               "pb": 58.1,
               "dividendYield": 0.0032,
               "asOf": "2026-12-16"
+            }
+          ]
+        }
+      ]
+    },
+    "events.upcoming.params": {
+      "type": "object",
+      "properties": {
+        "market": {
+          "type": "string",
+          "pattern": "^[A-Z]{2,8}$",
+          "description": "市场代码，如 US、HK、CN"
+        },
+        "symbols": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$",
+            "description": "宿主统一写法，如 AAPL、BRK.B"
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "description": "不超过清单 maxBatch（缺省 50）"
+        }
+      },
+      "required": [
+        "market",
+        "symbols"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "market": "US",
+          "symbols": [
+            "AAPL",
+            "QQQ",
+            "TSLA",
+            "BABA"
+          ]
+        }
+      ]
+    },
+    "events.upcoming.result": {
+      "type": "object",
+      "description": "近期的公司事件（目前只有财报）。请求里的每个代码必须恰好落在 items、none、pending、failed 四者之一（none、pending、failed 省略视为空）。宿主校验：返回没请求过的代码、同一代码出现在两处时整批拒绝；某个代码哪儿都没有，或它在 items 里的条目全部不合法被丢掉时，宿主把它记进 failed；只有部分条目不合法时只丢那几条，其余保留。",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "symbol": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$",
+                "description": "宿主统一写法，如 AAPL、BRK.B"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "earnings"
+                ],
+                "description": "事件类型；宿主不认识的类型丢弃这一条"
+              },
+              "date": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "交易所当地日期 YYYY-MM-DD（美股是美东日期），不要换算成北京日期"
+              },
+              "dateEnd": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "日期还只是预估区间时，区间的结束日（交易所当地日期）；不早于 date"
+              },
+              "estimated": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "日期是否为预估（公司还没确认）。省略或 null 表示不知道：宿主不当作“已确认”，页面按“日期待确认”处理；给了 dateEnd 的一律按预估"
+              },
+              "timing": {
+                "type": "string",
+                "enum": [
+                  "bmo",
+                  "amc",
+                  ""
+                ],
+                "description": "bmo 盘前、amc 盘后、空串表示不知道；其余取值宿主丢弃这一条"
+              },
+              "asOf": {
+                "type": "string",
+                "format": "date-time",
+                "maxLength": 40,
+                "description": "插件从上游取到这条的时间，RFC3339 UTC"
+              },
+              "source": {
+                "type": "string",
+                "maxLength": 40,
+                "description": "插件内部的上游名，如 yahoo / tencent / eastmoney"
+              }
+            },
+            "required": [
+              "symbol",
+              "type",
+              "date"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 4000,
+          "description": "同一代码可以有多条（不同日期）；宿主按每只最多 4 条校验"
+        },
+        "none": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$",
+            "description": "宿主统一写法，如 AAPL、BRK.B"
+          },
+          "maxItems": 1000,
+          "description": "查过了、这只本来就没有（如 ETF、指数）。宿主当作“没有”，页面不出现这一块"
+        },
+        "pending": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$",
+            "description": "宿主统一写法，如 AAPL、BRK.B"
+          },
+          "maxItems": 1000,
+          "description": "还没取到，插件已排进后台队列。宿主沿用上次的数据，稍后再调"
+        },
+        "failed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "symbol": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$",
+                "description": "宿主统一写法，如 AAPL、BRK.B"
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "白话原因，如“Yahoo crumb 失效”"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "maxLength": 40,
+                "description": "失败时间，RFC3339 UTC，如 2026-12-21T13:05:00Z"
+              }
+            },
+            "required": [
+              "symbol",
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 1000,
+          "description": "取失败。宿主写一行原因和失败时间，不当作“没有”"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "items": [
+            {
+              "symbol": "AAPL",
+              "type": "earnings",
+              "date": "2027-01-28",
+              "dateEnd": "2027-02-01",
+              "estimated": true,
+              "timing": "amc",
+              "asOf": "2026-12-20T10:00:00Z",
+              "source": "yahoo"
+            }
+          ],
+          "none": [
+            "QQQ"
+          ],
+          "pending": [
+            "TSLA"
+          ],
+          "failed": [
+            {
+              "symbol": "BABA",
+              "reason": "Yahoo crumb 失效",
+              "at": "2026-12-21T13:05:00Z"
+            }
+          ]
+        }
+      ]
+    },
+    "estimates.snapshot.params": {
+      "type": "object",
+      "properties": {
+        "market": {
+          "type": "string",
+          "pattern": "^[A-Z]{2,8}$",
+          "description": "市场代码，如 US、HK、CN"
+        },
+        "symbols": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$",
+            "description": "宿主统一写法，如 AAPL、BRK.B"
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "description": "不超过清单 maxBatch（缺省 50）"
+        }
+      },
+      "required": [
+        "market",
+        "symbols"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "market": "US",
+          "symbols": [
+            "AAPL",
+            "QQQ"
+          ]
+        }
+      ]
+    },
+    "estimates.snapshot.result": {
+      "type": "object",
+      "description": "分析师一致预期。每只最多一条；除 symbol 外都可以为 null 或省略（缺的就是没有，宿主不当 0）。请求里的每个代码必须恰好落在 items、none、pending、failed 四者之一（none、pending、failed 省略视为空）。宿主校验：返回没请求过的代码、同一代码出现在两处时整批拒绝；某个代码哪儿都没有，或它在 items 里的条目全部不合法被丢掉时，宿主把它记进 failed；只有部分条目不合法时只丢那几条，其余保留。",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "symbol": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$",
+                "description": "宿主统一写法，如 AAPL、BRK.B"
+              },
+              "period": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "预期对应的财季结束日 YYYY-MM-DD（如 Yahoo earningsTrend 里 0q 的 endDate）"
+              },
+              "epsEstimate": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "本季每股收益一致预期，按 currency"
+              },
+              "revenueEstimate": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "本季营收一致预期，金额本身（不是“亿”），按 currency"
+              },
+              "currency": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^[A-Z]{3}$",
+                "description": "EPS 与营收预期的币种（ISO 4217）"
+              },
+              "ratings": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "strongBuy": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "buy": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "hold": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "sell": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "strongSell": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false,
+                "description": "当月评级分布（家数）"
+              },
+              "targetMean": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "目标价均值，按 targetCurrency"
+              },
+              "targetHigh": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "目标价最高，按 targetCurrency"
+              },
+              "targetLow": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "目标价最低，按 targetCurrency"
+              },
+              "targetCurrency": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^[A-Z]{3}$",
+                "description": "目标价的币种（ISO 4217），可能和 currency 不同（如 BABA：预期按 CNY、目标价按 USD）；两者相同也照写，宿主不猜"
+              },
+              "asOf": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "maxLength": 40,
+                "description": "插件从上游取到的时间，RFC3339 UTC"
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 40,
+                "description": "插件内部的上游名，如 yahoo"
+              }
+            },
+            "required": [
+              "symbol"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 1000
+        },
+        "none": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$",
+            "description": "宿主统一写法，如 AAPL、BRK.B"
+          },
+          "maxItems": 1000,
+          "description": "查过了、这只本来就没有（如 ETF、指数）。宿主当作“没有”，页面不出现这一块"
+        },
+        "pending": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$",
+            "description": "宿主统一写法，如 AAPL、BRK.B"
+          },
+          "maxItems": 1000,
+          "description": "还没取到，插件已排进后台队列。宿主沿用上次的数据，稍后再调"
+        },
+        "failed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "symbol": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$",
+                "description": "宿主统一写法，如 AAPL、BRK.B"
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "白话原因，如“Yahoo crumb 失效”"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "maxLength": 40,
+                "description": "失败时间，RFC3339 UTC，如 2026-12-21T13:05:00Z"
+              }
+            },
+            "required": [
+              "symbol",
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 1000,
+          "description": "取失败。宿主写一行原因和失败时间，不当作“没有”"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "items": [
+            {
+              "symbol": "AAPL",
+              "period": "2026-12-31",
+              "epsEstimate": 2.35,
+              "revenueEstimate": 138000000000,
+              "currency": "USD",
+              "ratings": {
+                "strongBuy": 8,
+                "buy": 18,
+                "hold": 12,
+                "sell": 4,
+                "strongSell": 2
+              },
+              "targetMean": 310,
+              "targetHigh": 360,
+              "targetLow": 220,
+              "targetCurrency": "USD",
+              "asOf": "2026-12-20T10:00:00Z",
+              "source": "yahoo"
+            }
+          ],
+          "none": [
+            "QQQ"
+          ]
+        }
+      ]
+    },
+    "news.list.params": {
+      "type": "object",
+      "properties": {
+        "market": {
+          "type": "string",
+          "pattern": "^[A-Z]{2,8}$",
+          "description": "市场代码，如 US、HK、CN"
+        },
+        "symbol": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$",
+          "description": "宿主统一写法，如 AAPL、BRK.B"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30,
+          "description": "缺省 20"
+        }
+      },
+      "required": [
+        "market",
+        "symbol"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "market": "US",
+          "symbol": "AAPL",
+          "limit": 20
+        }
+      ]
+    },
+    "news.list.result": {
+      "type": "object",
+      "description": "个股资讯，上游返回什么就原样交回，插件不做相关性过滤（过滤在宿主）。没有缓存时现取，3 秒内取不到回 -32003。这些资讯不进宿主的资讯流、分级、推送和铃铛。",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "上游的文章 ID，同一次返回里不重复"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "description": "宿主去掉控制字符后截到 200 字"
+              },
+              "url": {
+                "type": "string",
+                "description": "只放行 http/https，其余宿主清空"
+              },
+              "source": {
+                "type": "string",
+                "maxLength": 40,
+                "description": "媒体名"
+              },
+              "publishedAt": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "发布时间，Unix 毫秒（UTC）"
+              },
+              "lang": {
+                "type": "string",
+                "pattern": "^[a-z]{2,3}$",
+                "description": "ISO 639 语言代码，如 zh、en"
+              },
+              "mentions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$",
+                  "description": "宿主统一写法，如 AAPL、BRK.B"
+                },
+                "maxItems": 20,
+                "description": "上游标注的这条资讯提到的证券（标准化代码，如 002416.SZ、AAPL），插件原样转换，取不到就不给。宿主过滤时优先用它，没有才按中文名匹配"
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "publishedAt"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 30
+        },
+        "query": {
+          "type": "object",
+          "properties": {
+            "nameCn": {
+              "type": "string",
+              "maxLength": 100,
+              "description": "插件拿去查的中文名"
+            },
+            "symbol": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$",
+              "description": "插件拿去查的代码，必须是请求的代码"
+            }
+          },
+          "additionalProperties": false,
+          "description": "插件是拿什么去查的（腾讯按名称关键词匹配，不是按代码）"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "items": [
+            {
+              "id": "20261221A01XYZ00",
+              "title": "苹果发布新一代 Mac 芯片",
+              "url": "https://news.qq.com/rain/a/20261221A01XYZ00",
+              "source": "腾讯新闻",
+              "publishedAt": 1797810000000,
+              "lang": "zh",
+              "mentions": [
+                "AAPL"
+              ]
+            }
+          ],
+          "query": {
+            "nameCn": "苹果",
+            "symbol": "AAPL"
+          }
+        }
+      ]
+    },
+    "financials.quarterly.params": {
+      "type": "object",
+      "properties": {
+        "market": {
+          "type": "string",
+          "pattern": "^[A-Z]{2,8}$",
+          "description": "市场代码，如 US、HK、CN"
+        },
+        "symbol": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._^=-]{0,31}$",
+          "description": "宿主统一写法，如 AAPL、BRK.B"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12,
+          "description": "最多返回几行（单季和全年合计，按报告期从新到旧），缺省 8"
+        }
+      },
+      "required": [
+        "market",
+        "symbol"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "market": "US",
+          "symbol": "AAPL",
+          "limit": 8
+        }
+      ]
+    },
+    "financials.quarterly.result": {
+      "type": "object",
+      "description": "季度与年度财务。同一报告期上游可能给单季和累计两行：只交回能确定是单季（Q）或全年（FY）的，分不清的不返回。没有缓存时现取，3 秒内取不到回 -32003。金额是金额本身（不是“亿”），百分比按百分数（12.5 表示 12.5%）。",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "periodEnd": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "报告期结束日 YYYY-MM-DD"
+              },
+              "periodType": {
+                "type": "string",
+                "enum": [
+                  "Q",
+                  "FY"
+                ],
+                "description": "Q 单季、FY 全年；其余取值宿主丢弃这一行"
+              },
+              "revenue": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "营收，按 currency"
+              },
+              "revenueYoY": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "营收同比，百分数"
+              },
+              "netIncome": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "归母净利润，按 currency"
+              },
+              "netIncomeYoY": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "净利润同比，百分数"
+              },
+              "eps": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "每股收益，按 currency"
+              },
+              "roe": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "ROE，百分数；单季行是单季 ROE，不年化"
+              },
+              "grossMargin": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "毛利率，百分数"
+              },
+              "currency": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^[A-Z]{3}$",
+                "description": "ISO 4217；金额字段都按这个币种"
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 40,
+                "description": "插件内部的上游名，如 yahoo"
+              }
+            },
+            "required": [
+              "periodEnd",
+              "periodType"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 12
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "items": [
+            {
+              "periodEnd": "2026-09-26",
+              "periodType": "Q",
+              "revenue": 114477000000,
+              "revenueYoY": 8.2,
+              "netIncome": 28100000000,
+              "netIncomeYoY": 9.1,
+              "eps": 1.85,
+              "roe": 41.3,
+              "grossMargin": 46.9,
+              "currency": "USD",
+              "source": "eastmoney"
+            },
+            {
+              "periodEnd": "2026-09-26",
+              "periodType": "FY",
+              "revenue": 478834000000,
+              "revenueYoY": 6.4,
+              "netIncome": 118000000000,
+              "netIncomeYoY": 5.2,
+              "eps": 7.8,
+              "roe": 160.2,
+              "grossMargin": 46.5,
+              "currency": "USD",
+              "source": "eastmoney"
             }
           ]
         }

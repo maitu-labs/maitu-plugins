@@ -1,12 +1,12 @@
 {
   "name": "us-market",
   "kind": "market_source",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "label": "美股行情",
   "author": "official",
   "category": "global",
   "runtime": "binary",
-  "description": "美股报价、日 K、分钟 K、公司行动、估值快照、标的清单与中文搜索、NYSE 交易日历。免费公开源主备路由（Yahoo、腾讯、东财），持续三方比对，发现某个源变慢会标记“延迟”并降为备用。非交易所授权数据。",
+  "description": "美股报价、日 K、分钟 K、公司行动、估值快照、标的清单与中文搜索、NYSE 交易日历；0.2 起另有财报日与分析师一致预期（Yahoo）、个股中文资讯（腾讯，按名称匹配）、季度财务（东财）。免费公开源主备路由（Yahoo、腾讯、东财），持续三方比对，发现某个源变慢会标记“延迟”并降为备用。非交易所授权数据。",
   "protocolVersion": 2,
   "provides": [
     "market_source"
@@ -24,7 +24,11 @@
     "bars.daily",
     "bars.intraday",
     "actions",
-    "fundamentals"
+    "fundamentals",
+    "events",
+    "estimates",
+    "news",
+    "financials"
   ],
   "tags": [
     "美股",

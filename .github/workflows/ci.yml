@@ -63,6 +63,11 @@ jobs:
         run: go build -o /dev/null ./plugins/_template
       - name: go test（CGO_ENABLED=0，含协议契约测试）
         run: go test -count=1 ./... ./plugins/_template
+      - name: go test -race（us-market 有和请求并行的后台协程）
+        # 竞态检查需要 CGO；只影响这一步，发布构建仍是 CGO_ENABLED=0。
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 ./plugins/us-market/...
       - name: 协议 Schema 与主仓库一致
         run: |
           # 主仓库 main 上有 docs/plugin-protocol/schema/ 时逐个比对哈希；还没有（P1 未合入）时跳过。

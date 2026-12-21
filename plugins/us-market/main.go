@@ -26,6 +26,8 @@ const maxBatch = 50 // 与 plugin.json 的 maxBatch 一致
 // bases 是各上游的地址前缀（测试时换成本地假服务）。
 type bases struct {
 	Yahoo, TencentQt, TencentK, Smartbox, EMDelay, EMHis, Nasdaq string
+	// 0.2 新增：Yahoo quoteSummary（含取 crumb）、种 cookie 的 fc.yahoo.com、腾讯资讯、东财美股 F10。
+	YahooSummary, YahooFC, TencentNews, EMData string
 }
 
 var prodBases = bases{
@@ -36,6 +38,11 @@ var prodBases = bases{
 	EMDelay:   "https://push2delay.eastmoney.com",
 	EMHis:     "https://push2his.eastmoney.com",
 	Nasdaq:    "https://www.nasdaqtrader.com",
+
+	YahooSummary: "https://query2.finance.yahoo.com",
+	YahooFC:      "https://fc.yahoo.com",
+	TencentNews:  "https://proxy.finance.qq.com",
+	EMData:       "https://datacenter.eastmoney.com",
 }
 
 type service struct {
@@ -43,6 +50,11 @@ type service struct {
 	f *fetcher
 
 	yahoo, tencentQt, tencentK, smart, emDelay, emHis, nasdaq *upstream
+
+	// 0.2：财报日、一致预期、资讯、季度财务。各用独立的上游（独立限速与熔断），出问题不连累报价。
+	ySum, yFC, tNews, emData *upstream
+	qtAux                    *upstream // 资讯要交易所后缀时问腾讯报价用：同一主机，但独立限速桶，不占报价的令牌
+	research                 research
 
 	names  names
 	venues venues
@@ -70,6 +82,10 @@ type options struct {
 	lag        map[string]time.Duration // 源名 → 模拟落后多久
 	checkEvery time.Duration
 	noLimit    bool // 测试用：不限速
+
+	summaryPace time.Duration // 后台取 quoteSummary 的间隔（默认 summaryPaceDefault）
+	manualQueue bool          // 测试用：不起后台协程，由测试调用 drainSummary 逐只处理
+	fastWait    time.Duration // news.list、financials.quarterly 现取时最多等多久（默认 fastWaitDefault）
 }
 
 func newService(p *mtplugin.Plugin, b bases, opt options) *service {
@@ -103,7 +119,16 @@ func newService(p *mtplugin.Plugin, b bases, opt options) *service {
 		smartCache: map[string]smartCacheEntry{},
 		yahooCache: map[string]yahooCacheEntry{},
 		checkEvery: opt.checkEvery,
+
+		// 0.2：后台队列按 summaryPace 一只一只取，令牌桶只是兜底。crumb 重取一次仍失效、403、429 立即熔断 10 分钟。
+		ySum:   mk("yahoo-summary", "query2.finance.yahoo.com", b.YahooSummary, "", 8, 2, 3, 10*time.Minute),
+		yFC:    mk("yahoo-cookie", "fc.yahoo.com", b.YahooFC, "", 4, 2, 3, 10*time.Minute),
+		tNews:  mk("tencent-news", "proxy.finance.qq.com", b.TencentNews, "https://gu.qq.com/", 6, 3, 3, 10*time.Minute),
+		emData: mk("eastmoney-f10", "datacenter.eastmoney.com", b.EMData, "https://emweb.securities.eastmoney.com/", 6, 2, 3, 10*time.Minute),
+		qtAux:  mk("tencent-venue", "qt.gtimg.cn", b.TencentQt, "https://gu.qq.com/", 4, 2, 3, 5*time.Minute),
 	}
+	s.research.init(opt, opt.client)
+	s.research.news.logf, s.research.fin.logf = p.Logf, p.Logf
 	if len(opt.lag) > 0 {
 		s.sim = &simulator{lag: opt.lag}
 	}
@@ -141,6 +166,11 @@ func (s *service) register() {
 	mtplugin.Handle(p, "bars.intraday", budget(callBudget, s.intraday))
 	mtplugin.Handle(p, "corporate.actions", budget(callBudget, s.actions))
 	mtplugin.Handle(p, "fundamentals.snapshot", budget(callBudget, s.fundamentals))
+	// 0.2：四个新方法一律先答缓存，单次调用不超过 3 秒，慢请求不挡报价（SDK 一次只处理一个请求）。
+	mtplugin.Handle(p, "events.upcoming", s.eventsUpcoming)
+	mtplugin.Handle(p, "estimates.snapshot", s.estimatesSnapshot)
+	mtplugin.Handle(p, "news.list", s.newsList)
+	mtplugin.Handle(p, "financials.quarterly", s.financialsQuarterly)
 }
 
 // 宿主单次调用 60 秒超时，超时会结束插件进程。每个方法给自己留足余量：到时剩下的上游请求直接放弃，
@@ -171,6 +201,10 @@ func (s *service) status() mtplugin.StatusReport {
 		msgs = append(msgs, s.mon.summary)
 	}
 	s.mon.mu.Unlock()
+	if msg := s.researchStatus(); msg != "" {
+		st.Status = mtplugin.StatusDegraded
+		msgs = append(msgs, msg)
+	}
 	s.cfgMu.Lock()
 	if s.provider != "" {
 		msgs = append(msgs, "填写的付费源还没有接入，正在使用免费源")
