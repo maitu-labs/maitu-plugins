@@ -73,6 +73,8 @@
 
 缓存只在进程内存里，插件重启后重新取。
 
+**-32003 一律快速返回。** 单只方法等不到上游（限速等令牌、上游慢）最多等 3 秒；上游熔断中、被拒时立即返回。后台请求照常取完写进缓存，下次调用直接有结果，宿主不必重试这一次。
+
 **批量方法的四个列表。** `events.upcoming`、`estimates.snapshot` 请求里的每个代码恰好落在 `items`、`none`、`pending`、`failed` 之一：
 
 - `none`：查过了，本来就没有。指数不发请求直接答 `none`；ETF 在 Yahoo 回 404 “No fundamentals data”；财报日已过、Yahoo 还没给下一次的，`events` 也答 `none`。
@@ -84,7 +86,7 @@
 
 **字段口径（2026-12-21 实测）：**
 
-- 财报日：`calendarEvents.earnings.earningsDate`（Unix 秒数组），换成美东日期。**“预估”看 `isEarningsDateEstimate`**；数组有两个元素时是预估区间，第二个是 `dateEnd`，也算预估。AAPL 下次财报 2027-01-28（预估）。
+- 财报日：`calendarEvents.earnings.earningsDate`（Unix 秒数组），换成美东日期。**“预估”看 `isEarningsDateEstimate`**；数组有两个元素时是预估区间，第二个是 `dateEnd`，也算预估。`estimated` 一定写：Yahoo 没给这个标记时按预估（`true`）处理，只有 Yahoo 明确给 `false` 才写已确认。AAPL 下次财报 2027-01-28（预估）。
 - 盘前 / 盘后是**从 Yahoo 给的时刻推断的**：美东 09:30 前为 `bmo`、16:00 及以后为 `amc`；00:00 整、盘中时刻、区间都写空串（不知道）。Yahoo 在公司确认前给的时刻本身也是估计（AAPL 给 16:00，实际常在 16:30），宿主要和“预估”一起看。
 - 一致预期：`earningsTrend` 里 `0q`（本财季）的 EPS 与营收均值，`period` 是它的 `endDate`（Yahoo 按日历季度写，如 AAPL 2026-12-31，和公司财季结束日 12-27 可能差几天）。没有 `0q` 时退回 `calendarEvents` 的下次财报预期，`period` 为空。缺失的数值 Yahoo 写成 `{}`，插件交回 null，不当 0。
 - 币种：EPS 与营收预期按财报币种 `financialData.financialCurrency`（**BABA 是 CNY**）；目标价是交易币种，`targetCurrency` 固定 USD。

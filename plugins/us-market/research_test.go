@@ -443,10 +443,15 @@ func TestParseEarningsDate(t *testing.T) {
 	if d := parseEarningsDate([]yNum{f(mid)}, &tr); d.Timing != "" || d.Date != "2027-01-28" {
 		t.Fatalf("零点：%+v", d)
 	}
-	// 盘中时刻：不知道。
+	// 盘中时刻：不知道盘前盘后；Yahoo 没给预估标记时按预估处理。
 	noon := float64(time.Date(2027, 1, 28, 12, 0, 0, 0, nyLoc).Unix())
-	if d := parseEarningsDate([]yNum{f(noon)}, nil); d.Timing != "" || d.Estimated {
+	if d := parseEarningsDate([]yNum{f(noon)}, nil); d.Timing != "" || !d.Estimated {
 		t.Fatalf("盘中：%+v", d)
+	}
+	// 公司已确认（isEarningsDateEstimate=false）才写 false。
+	fa := false
+	if d := parseEarningsDate([]yNum{f(noon)}, &fa); d.Estimated {
+		t.Fatalf("已确认：%+v", d)
 	}
 	if parseEarningsDate(nil, nil) != nil || parseEarningsDate([]yNum{{}}, nil) != nil {
 		t.Fatal("没有日期应为 nil")

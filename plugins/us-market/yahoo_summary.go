@@ -301,7 +301,9 @@ func parseEarningsDate(dates []yNum, estimate *bool) *earningsDate {
 		return nil
 	}
 	start := time.Unix(ts[0], 0).In(nyLoc)
-	ed := &earningsDate{Date: start.Format(time.DateOnly), Estimated: estimate != nil && *estimate}
+	// estimated 一定写：Yahoo 给了 isEarningsDateEstimate 就照它；没给时按“预估”处理（宁可多标预估，
+	// 也不能把没确认的日期说成已确认）。
+	ed := &earningsDate{Date: start.Format(time.DateOnly), Estimated: estimate == nil || *estimate}
 	if len(ts) > 1 {
 		end := time.Unix(ts[len(ts)-1], 0).In(nyLoc).Format(time.DateOnly)
 		if end > ed.Date {
