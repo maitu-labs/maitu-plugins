@@ -664,6 +664,19 @@ func TestFinancials(t *testing.T) {
 	}
 }
 
+func TestEMOpt(t *testing.T) {
+	for _, raw := range []string{"", "null", " null ", `"-"`, `"abc"`, `{}`, `"NaN"`} {
+		if v := emOpt(json.RawMessage(raw)); v != nil {
+			t.Errorf("%q 应为 nil，得到 %v", raw, *v)
+		}
+	}
+	for raw, want := range map[string]float64{"0": 0, "2.11": 2.11, `"3.5"`: 3.5, "-1.2": -1.2} {
+		if v := emOpt(json.RawMessage(raw)); v == nil || *v != want {
+			t.Errorf("%q 应为 %v", raw, want)
+		}
+	}
+}
+
 func TestFinancialsBlockedTripsOnlyF10(t *testing.T) {
 	_, _, s, clock := researchService(t, researchNow, options{})
 	s.f.blocked = map[string]bool{"eastmoney-f10": true}

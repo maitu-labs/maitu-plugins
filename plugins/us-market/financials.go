@@ -189,8 +189,8 @@ func parseEMFinancials(body []byte, code string) ([]finRow, error) {
 
 // emOpt 解析东财可缺失的数值：null、"-"、非数字都是 nil（不当 0）。
 func emOpt(raw json.RawMessage) *float64 {
-	if len(raw) == 0 {
-		return nil
+	if t := strings.TrimSpace(string(raw)); t == "" || t == "null" {
+		return nil // 注意：json.Unmarshal 把 null 解到 float64 不报错、得到 0，必须先挡掉
 	}
 	var f float64
 	if err := json.Unmarshal(raw, &f); err != nil {
