@@ -1111,7 +1111,7 @@
     },
     "events.upcoming.result": {
       "type": "object",
-      "description": "近期的公司事件（目前只有财报）。请求里的每个代码必须恰好落在 items、none、pending、failed 四者之一（none、pending、failed 省略视为空）。宿主校验：返回没请求过的代码、同一代码出现在两处时整批拒绝；某个代码哪儿都没有，或它在 items 里有任何一条不合法被丢掉时（剩下的那条不一定是最近的一次），宿主把整只记进 failed。",
+      "description": "近期的公司事件（目前只有财报）。请求里的每个代码必须恰好落在 items、none、pending、failed 四者之一（none、pending、failed 省略视为空）。宿主校验：返回没请求过的代码、同一代码出现在两处时整批拒绝；某个代码哪儿都没有，或它在 items 里的条目全部不合法被丢掉时，宿主把它记进 failed；只有部分条目不合法时只丢那几条，其余保留。",
       "properties": {
         "items": {
           "type": "array",
@@ -1141,8 +1141,11 @@
                 "description": "日期还只是预估区间时，区间的结束日（交易所当地日期）；不早于 date"
               },
               "estimated": {
-                "type": "boolean",
-                "description": "日期是否为预估（公司还没确认）"
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "日期是否为预估（公司还没确认）。省略或 null 表示不知道：宿主不当作“已确认”，页面按“日期待确认”处理；给了 dateEnd 的一律按预估"
               },
               "timing": {
                 "type": "string",
@@ -1168,8 +1171,7 @@
             "required": [
               "symbol",
               "type",
-              "date",
-              "estimated"
+              "date"
             ],
             "additionalProperties": false
           },
@@ -1299,7 +1301,7 @@
     },
     "estimates.snapshot.result": {
       "type": "object",
-      "description": "分析师一致预期。每只最多一条；除 symbol 外都可以为 null 或省略（缺的就是没有，宿主不当 0）。请求里的每个代码必须恰好落在 items、none、pending、failed 四者之一（none、pending、failed 省略视为空）。宿主校验：返回没请求过的代码、同一代码出现在两处时整批拒绝；某个代码哪儿都没有，或它在 items 里有任何一条不合法被丢掉时（剩下的那条不一定是最近的一次），宿主把整只记进 failed。",
+      "description": "分析师一致预期。每只最多一条；除 symbol 外都可以为 null 或省略（缺的就是没有，宿主不当 0）。请求里的每个代码必须恰好落在 items、none、pending、failed 四者之一（none、pending、failed 省略视为空）。宿主校验：返回没请求过的代码、同一代码出现在两处时整批拒绝；某个代码哪儿都没有，或它在 items 里的条目全部不合法被丢掉时，宿主把它记进 failed；只有部分条目不合法时只丢那几条，其余保留。",
       "properties": {
         "items": {
           "type": "array",

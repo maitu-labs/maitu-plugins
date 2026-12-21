@@ -86,7 +86,7 @@
 
 **字段口径（2026-12-21 实测）：**
 
-- 财报日：`calendarEvents.earnings.earningsDate`（Unix 秒数组），换成美东日期。**“预估”看 `isEarningsDateEstimate`**；数组有两个元素时是预估区间，第二个是 `dateEnd`，也算预估。`estimated` 一定写：Yahoo 没给这个标记时按预估（`true`）处理，只有 Yahoo 明确给 `false` 才写已确认。AAPL 下次财报 2027-01-28（预估）。
+- 财报日：`calendarEvents.earnings.earningsDate`（Unix 秒数组），换成美东日期。**“预估”看 `isEarningsDateEstimate`**；数组有两个元素时是预估区间，第二个是 `dateEnd`，也算预估。`estimated`：Yahoo 给了标记就照写 `true` / `false`，给的是区间一律 `true`；Yahoo 没给标记时写 `null`（协议里表示“不知道”，宿主按“日期待确认”处理，不当作已确认）。AAPL 下次财报 2027-01-28（预估）。
 - 盘前 / 盘后是**从 Yahoo 给的时刻推断的**：美东 09:30 前为 `bmo`、16:00 及以后为 `amc`；00:00 整、盘中时刻、区间都写空串（不知道）。Yahoo 在公司确认前给的时刻本身也是估计（AAPL 给 16:00，实际常在 16:30），宿主要和“预估”一起看。
 - 一致预期：`earningsTrend` 里 `0q`（本财季）的 EPS 与营收均值，`period` 是它的 `endDate`（Yahoo 按日历季度写，如 AAPL 2026-12-31，和公司财季结束日 12-27 可能差几天）。没有 `0q` 时退回 `calendarEvents` 的下次财报预期，`period` 为空。缺失的数值 Yahoo 写成 `{}`，插件交回 null，不当 0。
 - 币种：EPS 与营收预期按财报币种 `financialData.financialCurrency`（**BABA 是 CNY**）；目标价是交易币种，`targetCurrency` 固定 USD。

@@ -264,10 +264,10 @@ func TestSummaryColdStartThenCache(t *testing.T) {
 		got[it.Symbol] = it
 	}
 	// AAPL：2027-01-28 21:00 UTC = 美东 16:00 → 盘后；BABA、ACU：美东 08:30 → 盘前。都是预估。
-	if a := got["AAPL"]; a.Date != "2027-01-28" || !a.Estimated || a.Timing != "amc" || a.Type != "earnings" || a.Source != "yahoo" || a.AsOf != researchNow.Format(time.RFC3339) {
+	if a := got["AAPL"]; a.Date != "2027-01-28" || !isTrue(a.Estimated) || a.Timing != "amc" || a.Type != "earnings" || a.Source != "yahoo" || a.AsOf != researchNow.Format(time.RFC3339) {
 		t.Fatalf("AAPL 财报日：%+v", a)
 	}
-	if b := got["BABA"]; b.Date != "2027-02-17" || b.Timing != "bmo" || !b.Estimated {
+	if b := got["BABA"]; b.Date != "2027-02-17" || b.Timing != "bmo" || !isTrue(b.Estimated) {
 		t.Fatalf("BABA 财报日：%+v", b)
 	}
 	if c := got["ACU"]; c.Date != "2027-02-25" || c.Timing != "bmo" {
@@ -313,6 +313,21 @@ func TestSummaryColdStartThenCache(t *testing.T) {
 	_, where = events(t, s, "AAPL", "QQQ")
 	if where["AAPL"] != "pending" || where["QQQ"] != "pending" {
 		t.Fatalf("过期后应 pending：%v", where)
+	}
+}
+
+// 过去的财报日不交：美东 2027-02-20 时 AAPL（01-28）、BABA（02-17）已过，答 none；ACU（02-25）照交。
+// 一致预期不受影响。
+func TestSummaryDropsPastEarnings(t *testing.T) {
+	_, _, s, _ := researchService(t, time.Date(2027, 2, 20, 17, 0, 0, 0, time.UTC), options{})
+	_, _ = events(t, s, "AAPL", "BABA", "ACU")
+	s.drainSummary(context.Background())
+	ev, where := events(t, s, "AAPL", "BABA", "ACU")
+	if where["AAPL"] != "none" || where["BABA"] != "none" || where["ACU"] != "items" || ev.Items[0].Date != "2027-02-25" {
+		t.Fatalf("过去的财报日应答 none：%v %s", where, mustJSON(t, ev.Items))
+	}
+	if _, where := estimates(t, s, "AAPL", "BABA", "ACU"); where["AAPL"] != "items" || where["BABA"] != "items" {
+		t.Fatalf("一致预期照交：%v", where)
 	}
 }
 
@@ -435,7 +450,7 @@ func TestParseEarningsDate(t *testing.T) {
 	tr := true
 	// 区间：结束日不早于开始日，标预估，盘前盘后不知道。
 	d := parseEarningsDate([]yNum{f(1801170000), f(1801170000 + 4*86400)}, nil)
-	if d.Date != "2027-01-28" || d.DateEnd != "2027-02-01" || !d.Estimated || d.Timing != "" {
+	if d.Date != "2027-01-28" || d.DateEnd != "2027-02-01" || !isTrue(d.Estimated) || d.Timing != "" {
 		t.Fatalf("区间：%+v", d)
 	}
 	// 美东 00:00 整：不知道盘前盘后。
@@ -443,14 +458,14 @@ func TestParseEarningsDate(t *testing.T) {
 	if d := parseEarningsDate([]yNum{f(mid)}, &tr); d.Timing != "" || d.Date != "2027-01-28" {
 		t.Fatalf("零点：%+v", d)
 	}
-	// 盘中时刻：不知道盘前盘后；Yahoo 没给预估标记时按预估处理。
+	// 盘中时刻：不知道盘前盘后；Yahoo 没给预估标记时写 null（不知道），不写 false。
 	noon := float64(time.Date(2027, 1, 28, 12, 0, 0, 0, nyLoc).Unix())
-	if d := parseEarningsDate([]yNum{f(noon)}, nil); d.Timing != "" || !d.Estimated {
+	if d := parseEarningsDate([]yNum{f(noon)}, nil); d.Timing != "" || d.Estimated != nil {
 		t.Fatalf("盘中：%+v", d)
 	}
 	// 公司已确认（isEarningsDateEstimate=false）才写 false。
 	fa := false
-	if d := parseEarningsDate([]yNum{f(noon)}, &fa); d.Estimated {
+	if d := parseEarningsDate([]yNum{f(noon)}, &fa); d.Estimated == nil || *d.Estimated {
 		t.Fatalf("已确认：%+v", d)
 	}
 	if parseEarningsDate(nil, nil) != nil || parseEarningsDate([]yNum{{}}, nil) != nil {
@@ -794,6 +809,8 @@ func TestManifestDeclaresResearchCapabilities(t *testing.T) {
 		t.Fatal("只加能力，不抬 minHostVersion：老主程序不认识新能力名时不调用")
 	}
 }
+
+func isTrue(b *bool) bool { return b != nil && *b }
 
 func isCode(err error, code int) bool {
 	var e *mtplugin.Error

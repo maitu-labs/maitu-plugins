@@ -114,7 +114,7 @@ type summaryData struct {
 
 type earningsDate struct {
 	Date, DateEnd string
-	Estimated     bool
+	Estimated     *bool // nil：Yahoo 没说是不是预估
 	Timing        string
 }
 
@@ -145,7 +145,7 @@ type eventItem struct {
 	Type      string `json:"type"`
 	Date      string `json:"date"`
 	DateEnd   string `json:"dateEnd,omitempty"`
-	Estimated bool   `json:"estimated"`
+	Estimated *bool  `json:"estimated"`
 	Timing    string `json:"timing"`
 	AsOf      string `json:"asOf"`
 	Source    string `json:"source"`
@@ -301,14 +301,19 @@ func parseEarningsDate(dates []yNum, estimate *bool) *earningsDate {
 		return nil
 	}
 	start := time.Unix(ts[0], 0).In(nyLoc)
-	// estimated 一定写：Yahoo 给了 isEarningsDateEstimate 就照它；没给时按“预估”处理（宁可多标预估，
-	// 也不能把没确认的日期说成已确认）。
-	ed := &earningsDate{Date: start.Format(time.DateOnly), Estimated: estimate == nil || *estimate}
+	// estimated：Yahoo 给了 isEarningsDateEstimate 就照它写 true / false；给的是区间一律 true；
+	// 都没有时写 null（协议：不知道，宿主按“日期待确认”处理，不当作已确认）。
+	ed := &earningsDate{Date: start.Format(time.DateOnly)}
+	if estimate != nil {
+		v := *estimate
+		ed.Estimated = &v
+	}
 	if len(ts) > 1 {
 		end := time.Unix(ts[len(ts)-1], 0).In(nyLoc).Format(time.DateOnly)
 		if end > ed.Date {
 			ed.DateEnd = end
-			ed.Estimated = true
+			t := true
+			ed.Estimated = &t
 		}
 	}
 	if ed.DateEnd == "" {
