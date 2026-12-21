@@ -1037,7 +1037,8 @@
                 "type": [
                   "number",
                   "null"
-                ]
+                ],
+                "description": "股息率，百分数：0.32 表示 0.32%（不是比率 0.0032），宿主不再乘 100"
               },
               "asOf": {
                 "type": "string",
@@ -1065,7 +1066,7 @@
               "marketCap": 4850000000000.0,
               "peTtm": 39.2,
               "pb": 58.1,
-              "dividendYield": 0.0032,
+              "dividendYield": 0.32,
               "asOf": "2026-12-16"
             }
           ]
