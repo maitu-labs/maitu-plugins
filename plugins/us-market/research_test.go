@@ -466,6 +466,11 @@ func TestParseSummaryRejectsJunk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 评级人数是 null 时不当 0（整组不给）。
+	d2, err := parseSummary([]byte(`{"quoteSummary":{"result":[{"recommendationTrend":{"trend":[{"period":"0m","strongBuy":null,"buy":2,"hold":1,"sell":0,"strongSell":0}]}}]}}`))
+	if err != nil || d2.estimates != nil {
+		t.Fatalf("评级有 null 时不应给出评级：%+v %v", d2.estimates, err)
+	}
 	e := d.estimates
 	if e == nil || e.Ratings != nil || e.TargetMean != nil || e.Currency != nil || e.Period != nil || e.EpsEstimate == nil || *e.EpsEstimate != 1.5 || e.TargetCurrency != nil {
 		t.Fatalf("不可信输入：%s", mustJSON(t, e))

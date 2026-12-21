@@ -91,6 +91,9 @@ type ySummary struct {
 type yRaw struct{ v *float64 }
 
 func (r *yRaw) UnmarshalJSON(b []byte) error {
+	if string(bytes.TrimSpace(b)) == "null" {
+		return nil // null 解到 float64 会得到 0，缺失不能当 0
+	}
 	var f float64
 	if err := json.Unmarshal(b, &f); err == nil {
 		r.v = &f
