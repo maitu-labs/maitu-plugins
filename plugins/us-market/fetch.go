@@ -81,59 +81,88 @@ type fetcher struct {
 }
 
 func (f *fetcher) get(ctx context.Context, u *upstream, path string) ([]byte, error) {
+	wait := limiterWait
+	if d, ok := ctx.Value(patienceKey{}).(time.Duration); ok {
+		wait = d
+	}
+	status, body, err := f.fetchRaw(ctx, nil, u, u.base+path, wait)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		f.fail(u, status)
+		return nil, &upstreamError{host: u.host, status: status}
+	}
+	f.ok(u)
+	return body, nil
+}
+
+// fetchRaw 发一次 GET：熔断检查、限速、health 统计照常，但不按状态码记失败，原样交回状态码和正文，
+// 由调用方决定哪些状态算失败（Yahoo quoteSummary 的 401 要先重取 crumb，404 表示“这只本来就没有”）。
+// 网络错误、HTTP 200 却读不完正文，仍计一次失败。client 为 nil 时用共享客户端。
+func (f *fetcher) fetchRaw(ctx context.Context, client *http.Client, u *upstream, rawURL string, wait time.Duration) (int, []byte, error) {
 	if until, cooling := u.cooling(f.now()); cooling {
-		return nil, fmt.Errorf("%s 熔断中（到 %s）：%w", u.host, until.UTC().Format(time.RFC3339), errSkipped)
+		return 0, nil, fmt.Errorf("%s 熔断中（到 %s）：%w", u.host, until.UTC().Format(time.RFC3339), errSkipped)
 	}
 	if f.blocked[u.name] {
 		f.health.Record(u.host, http.StatusForbidden, 0, nil)
 		f.fail(u, http.StatusForbidden)
-		return nil, &upstreamError{host: u.host, status: http.StatusForbidden}
-	}
-	wait := limiterWait
-	if d, ok := ctx.Value(patienceKey{}).(time.Duration); ok {
-		wait = d
+		return 0, nil, &upstreamError{host: u.host, status: http.StatusForbidden}
 	}
 	wctx, cancel := context.WithTimeout(ctx, wait)
 	err := u.limiter.Wait(wctx)
 	cancel()
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return 0, nil, ctx.Err()
 		}
-		return nil, fmt.Errorf("%s 限速中：%w", u.host, errSkipped)
+		return 0, nil, fmt.Errorf("%s 限速中：%w", u.host, errSkipped)
 	}
 	rctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(rctx, http.MethodGet, u.base+path, nil)
+	req, err := http.NewRequestWithContext(rctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "*/*")
 	if u.referer != "" {
 		req.Header.Set("Referer", u.referer)
 	}
+	if client == nil {
+		client = f.client
+	}
 	start := f.now()
-	resp, err := f.client.Do(req)
+	resp, err := client.Do(req)
 	elapsed := f.now().Sub(start)
 	if err != nil {
 		f.health.Record(u.host, 0, elapsed, err)
 		f.fail(u, 0)
-		return nil, &upstreamError{host: u.host, err: trimURLError(err)}
+		return 0, nil, &upstreamError{host: u.host, err: trimURLError(err)}
 	}
 	defer resp.Body.Close()
 	body, rerr := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	f.health.Record(u.host, resp.StatusCode, elapsed, rerr)
-	if resp.StatusCode != http.StatusOK {
-		f.fail(u, resp.StatusCode)
-		return nil, &upstreamError{host: u.host, status: resp.StatusCode}
-	}
 	if rerr != nil {
+		if resp.StatusCode != http.StatusOK {
+			return resp.StatusCode, nil, nil
+		}
 		f.fail(u, 0)
-		return nil, &upstreamError{host: u.host, err: rerr}
+		return 0, nil, &upstreamError{host: u.host, err: rerr}
 	}
-	f.ok(u)
-	return body, nil
+	return resp.StatusCode, body, nil
+}
+
+// trip 立即熔断（不等连续失败次数），用于“重取一次 crumb 后仍然失效”这类再试也没用的情况。
+func (f *fetcher) trip(u *upstream, why string) {
+	u.mu.Lock()
+	u.fails = 0
+	u.cooldownUntil = f.now().Add(u.cooldown)
+	u.mu.Unlock()
+	f.health.Cooldown(u.host, time.Now().Add(u.cooldown))
+	if f.logf != nil {
+		f.logf("%s %s，熔断 %v", u.host, why, u.cooldown)
+	}
 }
 
 // fail 记一次失败：403 / 429 立即熔断（被封或被限流时继续请求只会更糟），其余连续失败 failMax 次后熔断。
