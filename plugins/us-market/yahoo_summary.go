@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -496,17 +497,41 @@ func (s *service) drainSummary(ctx context.Context) {
 	}
 }
 
+// processSummary 取一只并写缓存。它跑在后台协程里，解析的是上游返回：任何 panic 都在这里接住，
+// 这只记成失败、清出队列，不能把整个插件进程（连同报价）带走。
 func (s *service) processSummary(ctx context.Context, sym string) {
+	defer func() {
+		if v := recover(); v != nil {
+			s.p.Logf("Yahoo quoteSummary %s 处理时 panic：%s", sym, truncate(fmt.Sprint(v), 200))
+			s.recordSummary(sym, summaryData{}, errInternal)
+		}
+	}()
 	ctx, cancel := context.WithTimeout(ctx, backgroundTimeout)
 	defer cancel()
-	d, err := s.fetchSummary(ctx, sym)
+	fetch := s.research.summaryFetch
+	if fetch == nil {
+		fetch = s.fetchSummary
+	}
+	d, err := fetch(ctx, sym)
+	s.recordSummary(sym, d, err)
+	if err != nil && !errors.Is(err, errNoFundamentals) {
+		s.p.Logf("Yahoo quoteSummary %s 失败：%s", sym, failReason(err))
+	}
+}
+
+// errInternal 是后台协程 panic 后记下的失败原因。
+var errInternal = errors.New("插件内部错误")
+
+// recordSummary 把一次取数结果写进缓存，并把这只清出队列。
+func (s *service) recordSummary(sym string, d summaryData, err error) {
 	now := s.f.now()
 	r := &s.research
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	e := r.summary[sym]
 	if e == nil {
 		if len(r.summary) >= researchCacheMax {
-			clear(r.summary)
+			evictOldestSummary(r.summary)
 		}
 		e = &summaryEntry{}
 		r.summary[sym] = e
@@ -520,10 +545,22 @@ func (s *service) processSummary(ctx context.Context, sym string) {
 		e.failAt, e.failMsg = now, failReason(err)
 	}
 	delete(r.queued, sym)
-	r.mu.Unlock()
-	if err != nil && !errors.Is(err, errNoFundamentals) {
-		s.p.Logf("Yahoo quoteSummary %s 失败：%s", sym, failReason(err))
+}
+
+// evictOldestSummary 缓存满时只淘汰最久没更新的一只（不整张清空，免得全部重新排队）。
+func evictOldestSummary(m map[string]*summaryEntry) {
+	var oldest string
+	var at time.Time
+	for sym, e := range m {
+		t := e.at
+		if e.failAt.After(t) {
+			t = e.failAt
+		}
+		if oldest == "" || t.Before(at) {
+			oldest, at = sym, t
+		}
 	}
+	delete(m, oldest)
 }
 
 // failReason 把错误写成给主人看的一句话（只到主机名，不带地址、crumb 或 cookie）。
@@ -598,24 +635,27 @@ func (s *service) classify(sym string, now time.Time) (summaryState, *summaryEnt
 	return statePending, nil, failedSymbol{}
 }
 
-// parseBatch 校验批量参数，返回去重后的统一写法与宿主原写法。
-func parseBatch(req batchParams) ([]string, map[string]string, error) {
+// parseBatch 校验批量参数，返回去重后的统一写法，以及每只对应的宿主原写法（可能不止一种，如 aapl 与 AAPL，
+// 每种写法都要回报，否则宿主会把没回报的那种记成“插件没有回报这只”）。
+func parseBatch(req batchParams) ([]string, map[string][]string, error) {
 	if err := checkMarket(req.Market); err != nil {
 		return nil, nil, err
 	}
 	if len(req.Symbols) == 0 || len(req.Symbols) > maxBatch {
 		return nil, nil, invalid(fmt.Sprintf("symbols 须为 1–%d 只", maxBatch))
 	}
-	orig := map[string]string{}
+	orig := map[string][]string{}
 	var syms []string
 	for _, raw := range req.Symbols {
 		sym := normalizeSymbol(raw)
 		if sym == "" {
 			return nil, nil, invalid(fmt.Sprintf("代码 %q 不合法", truncate(raw, 40)))
 		}
-		if _, dup := orig[sym]; !dup {
-			orig[sym] = raw
+		if _, seen := orig[sym]; !seen {
 			syms = append(syms, sym)
+		}
+		if !slices.Contains(orig[sym], raw) {
+			orig[sym] = append(orig[sym], raw)
 		}
 	}
 	return syms, orig, nil
@@ -632,22 +672,24 @@ func (s *service) eventsUpcoming(_ context.Context, req batchParams) (eventsResu
 	res := eventsResult{Items: []eventItem{}, None: []string{}, Pending: []string{}, Failed: []failedSymbol{}}
 	for _, sym := range syms {
 		st, e, f := s.classify(sym, now)
-		switch st {
-		case stateItem:
-			ed := e.data.earnings
-			if ed == nil || (ed.Date < today && (ed.DateEnd == "" || ed.DateEnd < today)) {
-				res.None = append(res.None, orig[sym])
-				continue
+		for _, raw := range orig[sym] {
+			switch st {
+			case stateItem:
+				ed := e.data.earnings
+				if ed == nil || (ed.Date < today && (ed.DateEnd == "" || ed.DateEnd < today)) {
+					res.None = append(res.None, raw)
+					continue
+				}
+				res.Items = append(res.Items, eventItem{Symbol: raw, Type: "earnings", Date: ed.Date, DateEnd: ed.DateEnd,
+					Estimated: ed.Estimated, Timing: ed.Timing, AsOf: e.at.UTC().Format(time.RFC3339), Source: srcYahoo})
+			case stateNone:
+				res.None = append(res.None, raw)
+			case statePending:
+				res.Pending = append(res.Pending, raw)
+			case stateFailed:
+				f.Symbol = raw
+				res.Failed = append(res.Failed, f)
 			}
-			res.Items = append(res.Items, eventItem{Symbol: orig[sym], Type: "earnings", Date: ed.Date, DateEnd: ed.DateEnd,
-				Estimated: ed.Estimated, Timing: ed.Timing, AsOf: e.at.UTC().Format(time.RFC3339), Source: srcYahoo})
-		case stateNone:
-			res.None = append(res.None, orig[sym])
-		case statePending:
-			res.Pending = append(res.Pending, orig[sym])
-		case stateFailed:
-			f.Symbol = orig[sym]
-			res.Failed = append(res.Failed, f)
 		}
 	}
 	return res, nil
@@ -662,24 +704,26 @@ func (s *service) estimatesSnapshot(_ context.Context, req batchParams) (estimat
 	res := estimatesResult{Items: []estimateItem{}, None: []string{}, Pending: []string{}, Failed: []failedSymbol{}}
 	for _, sym := range syms {
 		st, e, f := s.classify(sym, now)
-		switch st {
-		case stateItem:
-			if e.data.estimates == nil {
-				res.None = append(res.None, orig[sym])
-				continue
+		for _, raw := range orig[sym] {
+			switch st {
+			case stateItem:
+				if e.data.estimates == nil {
+					res.None = append(res.None, raw)
+					continue
+				}
+				it := *e.data.estimates
+				it.Symbol = raw
+				asOf, src := e.at.UTC().Format(time.RFC3339), srcYahoo
+				it.AsOf, it.Source = &asOf, &src
+				res.Items = append(res.Items, it)
+			case stateNone:
+				res.None = append(res.None, raw)
+			case statePending:
+				res.Pending = append(res.Pending, raw)
+			case stateFailed:
+				f.Symbol = raw
+				res.Failed = append(res.Failed, f)
 			}
-			it := *e.data.estimates
-			it.Symbol = orig[sym]
-			asOf, src := e.at.UTC().Format(time.RFC3339), srcYahoo
-			it.AsOf, it.Source = &asOf, &src
-			res.Items = append(res.Items, it)
-		case stateNone:
-			res.None = append(res.None, orig[sym])
-		case statePending:
-			res.Pending = append(res.Pending, orig[sym])
-		case stateFailed:
-			f.Symbol = orig[sym]
-			res.Failed = append(res.Failed, f)
 		}
 	}
 	return res, nil

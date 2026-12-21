@@ -53,6 +53,7 @@ type service struct {
 
 	// 0.2：财报日、一致预期、资讯、季度财务。各用独立的上游（独立限速与熔断），出问题不连累报价。
 	ySum, yFC, tNews, emData *upstream
+	qtAux                    *upstream // 资讯要交易所后缀时问腾讯报价用：同一主机，但独立限速桶，不占报价的令牌
 	research                 research
 
 	names  names
@@ -124,8 +125,10 @@ func newService(p *mtplugin.Plugin, b bases, opt options) *service {
 		yFC:    mk("yahoo-cookie", "fc.yahoo.com", b.YahooFC, "", 4, 2, 3, 10*time.Minute),
 		tNews:  mk("tencent-news", "proxy.finance.qq.com", b.TencentNews, "https://gu.qq.com/", 6, 3, 3, 10*time.Minute),
 		emData: mk("eastmoney-f10", "datacenter.eastmoney.com", b.EMData, "https://emweb.securities.eastmoney.com/", 6, 2, 3, 10*time.Minute),
+		qtAux:  mk("tencent-venue", "qt.gtimg.cn", b.TencentQt, "https://gu.qq.com/", 4, 2, 3, 5*time.Minute),
 	}
 	s.research.init(opt, opt.client)
+	s.research.news.logf, s.research.fin.logf = p.Logf, p.Logf
 	if len(opt.lag) > 0 {
 		s.sim = &simulator{lag: opt.lag}
 	}

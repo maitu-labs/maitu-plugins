@@ -86,7 +86,14 @@ func (s *service) newsList(ctx context.Context, req newsParams) (newsResult, err
 }
 
 func (s *service) fetchNews(ctx context.Context, sym string) (newsCached, error) {
-	v := s.venueOf(patient(ctx), sym)
+	// 交易所后缀：先看已经学到的（官方目录、报价轮询）；不知道时用独立限速桶问一次腾讯报价，不占报价的令牌。
+	v := s.venues.get(sym)
+	if v == venueUnknown {
+		if _, err := s.tencentQuotesVia(patient(ctx), s.qtAux, []string{sym}); err != nil {
+			return newsCached{}, err
+		}
+		v = s.venues.get(sym)
+	}
 	code := tencentKlineCode(sym, v)
 	if code == "" {
 		return newsCached{}, fmt.Errorf("不知道 %s 在哪个交易所，腾讯资讯查不了", sym)

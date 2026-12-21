@@ -200,7 +200,11 @@ func partition(t *testing.T, req []string, items []string, none, pending []strin
 			t.Fatalf("%s 没有落在任何列表里", s)
 		}
 	}
-	if len(where) != len(req) {
+	distinct := map[string]bool{}
+	for _, s := range req {
+		distinct[s] = true
+	}
+	if len(where) != len(distinct) {
 		t.Fatalf("返回了没请求的代码：%v", where)
 	}
 	return where
@@ -832,4 +836,148 @@ func mapsEqual(a, b map[string]string) bool {
 		}
 	}
 	return true
+}
+
+// 后台取 quoteSummary 时 panic：进程不退，这只答 failed（插件内部错误）、清出队列，报价照常。
+func TestSummaryWorkerRecoversPanic(t *testing.T) {
+	_, _, s, _ := researchService(t, researchNow, options{})
+	s.research.summaryFetch = func(context.Context, string) (summaryData, error) { panic("上游格式变了") }
+	// 走真正的后台协程（不是测试用的 drainSummary）。
+	s.research.mu.Lock()
+	s.research.manual, s.research.pace = false, time.Millisecond
+	s.research.mu.Unlock()
+	if _, where := events(t, s, "AAPL"); where["AAPL"] != "pending" {
+		t.Fatalf("冷启动应 pending：%v", where)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		r, where := events(t, s, "AAPL")
+		if where["AAPL"] == "failed" {
+			if r.Failed[0].Reason != "插件内部错误" {
+				t.Fatalf("原因：%+v", r.Failed[0])
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("panic 后应答 failed：%v", where)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	s.research.mu.Lock()
+	queued := len(s.research.queued)
+	s.research.mu.Unlock()
+	if queued != 0 {
+		t.Fatal("panic 后要清出队列")
+	}
+	// 进程还在，报价照常。
+	if r, err := s.quotes(context.Background(), quotesParams{Market: "US", Symbols: []string{"AAPL", "BABA"}}); err != nil || len(r.Items) != 2 {
+		t.Fatalf("报价应照常：%v %+v", err, r)
+	}
+}
+
+// 后台现取资讯、季度财务时 panic：等待的调用拿到错误（宿主看到 -32003），flight 清掉，同一个 key 下次能重新取。
+func TestSlowCacheRecoversPanic(t *testing.T) {
+	var logged []string
+	var mu sync.Mutex
+	c := slowCache[int]{logf: func(f string, a ...any) { mu.Lock(); logged = append(logged, fmt.Sprintf(f, a...)); mu.Unlock() }}
+	_, err := c.get(context.Background(), "AAPL", time.Now, 5*time.Second, func(context.Context) (int, time.Duration, error) {
+		panic("index out of range")
+	})
+	if err != errInternal {
+		t.Fatalf("panic 应变成 errInternal：%v", err)
+	}
+	if e := slowError("美股资讯", "proxy.finance.qq.com", err); !isCode(e, mtplugin.CodeUpstreamUnavailable) || strings.Contains(e.Error(), "index out of range") {
+		t.Fatalf("应回 -32003，且不把 panic 文字交给宿主：%v", e)
+	}
+	c.mu.Lock()
+	inflight, cached := len(c.flight), len(c.m)
+	c.mu.Unlock()
+	if inflight != 0 || cached != 0 {
+		t.Fatalf("flight 要清掉、不写缓存：%d %d", inflight, cached)
+	}
+	v, err := c.get(context.Background(), "AAPL", time.Now, 5*time.Second, func(context.Context) (int, time.Duration, error) { return 7, time.Minute, nil })
+	if err != nil || v != 7 {
+		t.Fatalf("下次应能重新取：%v %v", v, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(logged) != 1 || !strings.Contains(logged[0], "panic") {
+		t.Fatalf("应记一行日志：%v", logged)
+	}
+}
+
+// 缓存满了只淘汰最旧的一条。
+func TestCachesEvictOldestOnly(t *testing.T) {
+	c := slowCache[int]{m: map[string]slowEntry[int]{}, flight: map[string]*flight[int]{}}
+	base := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	for i := range researchCacheMax {
+		c.m[fmt.Sprintf("S%03d", i)] = slowEntry[int]{at: base.Add(time.Duration(i+1) * time.Minute), ttl: time.Hour}
+	}
+	c.m["S100"] = slowEntry[int]{at: base, ttl: time.Hour} // 最旧
+	now := func() time.Time { return base.Add(time.Hour) }
+	if _, err := c.get(context.Background(), "NEW", now, 5*time.Second, func(context.Context) (int, time.Duration, error) { return 1, time.Hour, nil }); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	_, oldKept := c.m["S100"]
+	_, newKept := c.m["NEW"]
+	n := len(c.m)
+	c.mu.Unlock()
+	if oldKept || !newKept || n != researchCacheMax {
+		t.Fatalf("应只淘汰最旧的一条：旧 %v 新 %v 共 %d", oldKept, newKept, n)
+	}
+
+	m := map[string]*summaryEntry{
+		"A": {at: base.Add(2 * time.Hour)},
+		"B": {at: base, failAt: base.Add(3 * time.Hour)}, // 最近失败过，不算旧
+		"C": {at: base.Add(time.Hour)},
+	}
+	evictOldestSummary(m)
+	if _, ok := m["C"]; ok || len(m) != 2 {
+		t.Fatalf("应淘汰 C：%v", m)
+	}
+}
+
+// 同一只的两种写法（aapl 与 AAPL）都要回报，否则宿主会把没回报的那种记成“插件没有回报这只”。
+func TestBatchReportsEverySpelling(t *testing.T) {
+	_, _, s, _ := researchService(t, researchNow, options{})
+	if _, where := events(t, s, "aapl", "AAPL", "AAPL"); where["aapl"] != "pending" || where["AAPL"] != "pending" {
+		t.Fatalf("两种写法都要回报：%v", where)
+	}
+	s.drainSummary(context.Background())
+	ev, where := events(t, s, "aapl", "AAPL")
+	if where["aapl"] != "items" || where["AAPL"] != "items" || len(ev.Items) != 2 {
+		t.Fatalf("取到后两种写法都给：%v", where)
+	}
+	if _, where := estimates(t, s, "AAPL", "aapl"); where["aapl"] != "items" || where["AAPL"] != "items" {
+		t.Fatalf("一致预期两种写法都给：%v", where)
+	}
+}
+
+// 资讯学交易所后缀走独立的限速桶：资讯这边被拒不连累报价，报价被拒也不挡资讯。
+func TestNewsVenueUsesOwnBucket(t *testing.T) {
+	_, _, s, clock := researchService(t, researchNow, options{})
+	s.f.blocked = map[string]bool{"tencent-venue": true}
+	if _, err := s.newsList(context.Background(), newsParams{Market: "US", Symbol: "BABA"}); !isCode(err, mtplugin.CodeUpstreamUnavailable) {
+		t.Fatalf("学不到后缀应回 -32003：%v", err)
+	}
+	if _, cooling := s.tencentQt.cooling(clock.now()); cooling {
+		t.Fatal("资讯学后缀被拒，不能把报价的腾讯也熔断")
+	}
+	r0, err := s.quotes(context.Background(), quotesParams{Market: "US", Symbols: []string{"AAPL", "BABA"}})
+	if err != nil || len(r0.Items) != 2 {
+		t.Fatalf("报价应照常：%v %+v", err, r0)
+	}
+	for _, q := range r0.Items {
+		if q.Source != srcTencent {
+			t.Fatalf("报价应照常走腾讯：%+v", q)
+		}
+	}
+
+	_, _, s2, _ := researchService(t, researchNow, options{})
+	s2.f.blocked = map[string]bool{srcTencent: true} // 报价的腾讯被拒
+	r, err := s2.newsList(context.Background(), newsParams{Market: "US", Symbol: "AAPL", Limit: 3})
+	if err != nil || len(r.Items) != 3 || r.Query.NameCn != "苹果" {
+		t.Fatalf("资讯不受报价桶影响：%v %+v", err, r)
+	}
 }

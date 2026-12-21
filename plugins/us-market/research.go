@@ -51,6 +51,9 @@ type research struct {
 
 	news slowCache[newsCached]
 	fin  slowCache[[]finRow]
+
+	// summaryFetch 是测试用的取数替身（nil 时用 fetchSummary）。
+	summaryFetch func(ctx context.Context, sym string) (summaryData, error)
 }
 
 func (r *research) init(opt options, client *http.Client) {
@@ -100,6 +103,7 @@ type slowCache[T any] struct {
 	mu     sync.Mutex
 	m      map[string]slowEntry[T]
 	flight map[string]*flight[T]
+	logf   func(string, ...any)
 }
 
 type slowEntry[T any] struct {
@@ -133,20 +137,36 @@ func (c *slowCache[T]) get(ctx context.Context, key string, now func() time.Time
 		fl = &flight[T]{done: make(chan struct{})}
 		c.flight[key] = fl
 		go func() {
+			var (
+				val T
+				ttl time.Duration
+				err error
+			)
+			// 后台协程解析的是上游返回：panic 在这里接住，记成失败、关闭等待通道、清掉 flight，
+			// 否则整个插件进程（连同报价）会退出，或者等这个 key 的调用永远拿不到结果。
+			defer func() {
+				if v := recover(); v != nil {
+					var zero T
+					val, err = zero, errInternal
+					if c.logf != nil {
+						c.logf("后台取 %s 时 panic：%s", key, truncate(fmt.Sprint(v), 200))
+					}
+				}
+				c.mu.Lock()
+				if err == nil {
+					if _, exists := c.m[key]; !exists && len(c.m) >= researchCacheMax {
+						c.evictOldest()
+					}
+					c.m[key] = slowEntry[T]{at: now(), ttl: ttl, val: val}
+				}
+				delete(c.flight, key)
+				c.mu.Unlock()
+				fl.val, fl.err = val, err
+				close(fl.done)
+			}()
 			bctx, cancel := context.WithTimeout(context.Background(), backgroundTimeout)
 			defer cancel()
-			val, ttl, err := fetch(bctx)
-			c.mu.Lock()
-			if err == nil {
-				if len(c.m) >= researchCacheMax {
-					clear(c.m)
-				}
-				c.m[key] = slowEntry[T]{at: now(), ttl: ttl, val: val}
-			}
-			delete(c.flight, key)
-			c.mu.Unlock()
-			fl.val, fl.err = val, err
-			close(fl.done)
+			val, ttl, err = fetch(bctx)
 		}()
 	}
 	c.mu.Unlock()
@@ -163,10 +183,26 @@ func (c *slowCache[T]) get(ctx context.Context, key string, now func() time.Time
 	}
 }
 
+// evictOldest 缓存满时只淘汰最旧的一条（调用方持有锁），不整张清空。
+func (c *slowCache[T]) evictOldest() {
+	var oldest string
+	var at time.Time
+	first := true
+	for k, e := range c.m {
+		if first || e.at.Before(at) {
+			oldest, at, first = k, e.at, false
+		}
+	}
+	delete(c.m, oldest)
+}
+
 // slowError 把后台现取的错误转成协议错误码。
 func slowError(what, host string, err error) error {
 	if err == errStillFetching {
 		return mtplugin.UpstreamUnavailable(what+"：上游较慢，已在后台继续取，稍后再试", host)
+	}
+	if err == errInternal {
+		return mtplugin.UpstreamUnavailable(what+"：插件内部错误，稍后再试", host)
 	}
 	return asRPCError(what, err)
 }

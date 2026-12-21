@@ -112,6 +112,11 @@ func opt(s string) *float64 {
 
 // tencentQuotes 批量取报价（≤50 只一次请求），同时记下中文名与交易所。
 func (s *service) tencentQuotes(ctx context.Context, syms []string) (map[string]tencentQuote, error) {
+	return s.tencentQuotesVia(ctx, s.tencentQt, syms)
+}
+
+// tencentQuotesVia 同 tencentQuotes，但走指定的上游（限速桶）：资讯学交易所后缀时用 qtAux，不占报价的令牌。
+func (s *service) tencentQuotesVia(ctx context.Context, u *upstream, syms []string) (map[string]tencentQuote, error) {
 	out := map[string]tencentQuote{}
 	for start := 0; start < len(syms); start += tencentQtMaxBatch {
 		chunk := syms[start:min(start+tencentQtMaxBatch, len(syms))]
@@ -126,13 +131,13 @@ func (s *service) tencentQuotes(ctx context.Context, syms []string) (map[string]
 		if len(list) == 0 {
 			continue
 		}
-		body, err := s.f.get(ctx, s.tencentQt, "/q="+strings.Join(list, ","))
+		body, err := s.f.get(ctx, u, "/q="+strings.Join(list, ","))
 		if err != nil {
 			return out, err
 		}
 		got := parseTencentQt(body, codes)
 		if len(got) == 0 && !bytes.Contains(body, []byte("v_")) {
-			s.f.markBad(s.tencentQt) // 200 但不是报价格式
+			s.f.markBad(u) // 200 但不是报价格式
 			return out, fmt.Errorf("腾讯报价返回格式不对")
 		}
 		for sym, q := range got {
