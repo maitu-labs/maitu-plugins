@@ -9,10 +9,11 @@ useDefault = true
 
 # 私钥是 158 字节的 base64：开头 "Ed" + KDF + "B2"，KDF 为 "Sc"（有口令）或两个零字节（无口令）。
 # 公钥和签名的开头不同、长度也短，不会命中。
+# 开头不加 \b：私钥塞进 JSON 或 YAML 时前面是字面的 \n，n 和 R 之间没有词边界。
 [[rules]]
 id = "minisign-secret-key"
 description = "minisign 私钥"
-regex = '''\b(RW(?:RTY0Iy|QAAEIy)[A-Za-z0-9+/]{200,}={0,2})'''
+regex = '''(RW(?:RTY0Iy|QAAEIy)[A-Za-z0-9+/]{200,}={0,2})'''
 secretGroup = 1
 keywords = ["rwrty0iy", "rwqaaeiy"]
 

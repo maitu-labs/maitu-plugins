@@ -115,9 +115,10 @@ jobs:
           echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
       # 日志是公开的，两步都必须带 --redact，命中时不打印值。
+      # -m 展开合并提交：只在合并提交里出现、随后又删掉的密钥也要拦住。
       - name: 扫描全部历史
-        run: '"$RUNNER_TEMP/gitleaks" git . --no-banner --redact --verbose --log-opts=HEAD'
-      # git log 不展开合并提交的差异，再扫一遍工作树补上解决冲突时写进来的内容。
+        run: '"$RUNNER_TEMP/gitleaks" git . --no-banner --redact --verbose --log-opts="-m HEAD"'
+      # 不依赖提交历史，直接看最终检出的内容，作为历史扫描之外的兜底。
       - name: 扫描工作树
         if: ${{ !cancelled() }}
         run: '"$RUNNER_TEMP/gitleaks" dir . --no-banner --redact --verbose'
