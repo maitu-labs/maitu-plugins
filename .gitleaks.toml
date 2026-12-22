@@ -1,0 +1,31 @@
+# 密钥扫描规则（ci.yml 的“密钥扫描（gitleaks）”任务用）。
+# 默认规则认不出 minisign 私钥，而插件源的签名私钥是这个仓库最要紧的密钥，所以单独补一条。
+# 例外只给现有测试夹具，规则、文件、值三者同时吻合才放行；不要写目录或 *_test.go 通配。
+# 不要把服务器地址、域名、账号名写成自定义规则，那等于把它们提交进仓库。
+title = "market-thermometer-plugins"
+
+[extend]
+useDefault = true
+
+# 私钥是 158 字节的 base64：开头 "Ed" + KDF + "B2"，KDF 为 "Sc"（有口令）或两个零字节（无口令）。
+# 公钥和签名的开头不同、长度也短，不会命中。
+# 开头不加 \b：私钥塞进 JSON 或 YAML 时前面是字面的 \n，n 和 R 之间没有词边界。
+[[rules]]
+id = "minisign-secret-key"
+description = "minisign 私钥"
+regex = '''(RW(?:RTY0Iy|QAAEIy)[A-Za-z0-9+/]{200,}={0,2})'''
+secretGroup = 1
+keywords = ["rwrty0iy", "rwqaaeiy"]
+
+# 两条例外的值写成“固定开头 + 末尾 40 个字符”，换成别的密钥就不再放行。
+[[rules.allowlists]]
+description = "验签单测的一次性密钥（有口令），与插件源签名密钥无关"
+condition = "AND"
+paths = ['''^internal/minisign/testdata/enc\.key$''']
+regexes = ['''^RWRTY0Iy[A-Za-z0-9+/]+pN23w6ae5vDMCV7et2ZGxUOQKqiVdCy/k3z5hRA=$''']
+
+[[rules.allowlists]]
+description = "验签单测的一次性密钥（无口令），与插件源签名密钥无关"
+condition = "AND"
+paths = ['''^internal/minisign/testdata/plain\.key$''']
+regexes = ['''^RWQAAEIy[A-Za-z0-9+/]+c\+j/8Smrn4syRS76lMMkI2B\+3Z0osB44KFGRd2M=$''']

@@ -94,6 +94,35 @@ jobs:
           done
           exit $fail
 
+  secrets:
+    name: 密钥扫描（gitleaks）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      # 用官方二进制（固定版本 + SHA256）：gitleaks-action 在组织名下的仓库要求申请许可证。
+      # 升级时两个值一起改，SHA256 取自该版本 release 的 checksums.txt。
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 安装 gitleaks
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+      # 日志是公开的，两步都必须带 --redact，命中时不打印值。
+      # -m 展开合并提交：只在合并提交里出现、随后又删掉的密钥也要拦住。
+      - name: 扫描全部历史
+        run: '"$RUNNER_TEMP/gitleaks" git . --no-banner --redact --verbose --log-opts="-m HEAD"'
+      # 不依赖提交历史，直接看最终检出的内容，作为历史扫描之外的兜底。
+      - name: 扫描工作树
+        if: ${{ !cancelled() }}
+        run: '"$RUNNER_TEMP/gitleaks" dir . --no-banner --redact --verbose'
+
   signing:
     name: 签名链路演练（临时密钥）
     runs-on: ubuntu-24.04
