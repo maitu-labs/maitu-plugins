@@ -1,6 +1,8 @@
 # 密钥扫描规则（ci.yml 的“密钥扫描（gitleaks）”任务用）。
-# 默认规则认不出 minisign 私钥，而插件源的签名私钥是这个仓库最要紧的密钥，所以单独补一条。
+# 默认规则认不出 minisign 私钥，而插件源的签名私钥是这个仓库最要紧的密钥，所以单独补一条；文件末尾另有几条补默认规则的缺口。
 # 例外只给现有测试夹具，规则、文件、值三者同时吻合才放行；不要写目录或 *_test.go 通配。
+# 真密钥一旦进了 main：先轮换，再把那几条命中的指纹写进 .gitleaksignore；不要改写历史。
+# 改本文件、加 .gitleaksignore 或 gitleaks:allow 注释都能让扫描变绿，评审时必须看到理由。
 # 不要把服务器地址、域名、账号名写成自定义规则，那等于把它们提交进仓库。
 title = "market-thermometer-plugins"
 
@@ -29,3 +31,43 @@ description = "验签单测的一次性密钥（无口令），与插件源签�
 condition = "AND"
 paths = ['''^internal/minisign/testdata/plain\.key$''']
 regexes = ['''^RWQAAEIy[A-Za-z0-9+/]+c\+j/8Smrn4syRS76lMMkI2B\+3Z0osB44KFGRd2M=$''']
+
+# 以下几条补默认规则认不出、而主程序和插件会用到的密钥（v9 L3 评审实测）。
+[[rules]]
+id = "feishu-bot-webhook"
+description = "飞书 / Lark 机器人地址"
+regex = '''(?i)open\.(?:feishu\.cn|larksuite\.com)/open-apis/bot/(?:v2/)?hook/([A-Za-z0-9-]{16,})'''
+secretGroup = 1
+keywords = ["open-apis/bot"]
+
+[[rules]]
+id = "telegram-bot-token"
+description = "Telegram 机器人令牌（含 api.telegram.org/bot<令牌> 地址）"
+regex = '''(?:^|[^0-9])([0-9]{8,10}:AA[A-Za-z0-9_-]{33})(?:[^A-Za-z0-9_-]|$)'''
+secretGroup = 1
+keywords = [":aa"]
+
+# 长度和熵的下限挡掉 sk-store-secret 这类一眼就是假的值；真 Key 至少 32 位随机字符。
+[[rules]]
+id = "bare-sk-key"
+description = "sk- 开头的模型密钥（旁边没有关键字也算）"
+regex = '''(?:^|[^A-Za-z0-9]|\\[nrt])(sk-[A-Za-z0-9_-]{20,})'''
+secretGroup = 1
+entropy = 3
+keywords = ["sk-"]
+
+[[rules]]
+id = "cookie-header"
+description = "Cookie 请求头里的会话值"
+regex = '''(?i)cookie["'`]?\s*[:=,]\s*["'`]?(?:[\w.-]+=[^;\s"'`]*;\s*)*?[\w.-]+=([A-Za-z0-9%+/_.=-]{16,})'''
+secretGroup = 1
+entropy = 3.5
+keywords = ["cookie"]
+
+# 口令写成 ${VAR}、<password> 这类占位符时不报。
+[[rules]]
+id = "url-credentials"
+description = "地址里带口令（scheme://user:password@host）"
+regex = '''(?i)[a-z][a-z0-9+.-]*://[^\s/:@"'`<>${}]+:([^\s/@"'`<>${}]{3,})@[a-z0-9\[]'''
+secretGroup = 1
+keywords = ["://"]
