@@ -114,14 +114,42 @@ jobs:
             "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
           echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
-      # 日志是公开的，两步都必须带 --redact，命中时不打印值。
-      # -m 展开合并提交：只在合并提交里出现、随后又删掉的密钥也要拦住。
-      - name: 扫描全部历史
-        run: '"$RUNNER_TEMP/gitleaks" git . --no-banner --redact --verbose --log-opts="-m HEAD"'
-      # 不依赖提交历史，直接看最终检出的内容，作为历史扫描之外的兜底。
-      - name: 扫描工作树
-        if: ${{ !cancelled() }}
-        run: '"$RUNNER_TEMP/gitleaks" dir . --no-banner --redact --verbose'
+      # 日志是公开的：不能用 --verbose，它会把命中位置前后的内容一起打印（--redact 只遮命中的那一段）。
+      # 报告文件的 Match 字段同样带着旁边的内容，所以只打印规则名和位置，也不要把报告传成 artifact。
+      # gitleaks 的日志只挑统计行和 ERR 行打印，不整份打印，也不传成 artifact。
+      - name: 扫描全部历史和工作树
+        run: |
+          leaks=0
+          broken=0
+          scan() { # $1 是名称，其余是 gitleaks 参数
+            local name="$1" report="$RUNNER_TEMP/gitleaks-$1.json" log="$RUNNER_TEMP/gitleaks-$1.log" rc=0
+            shift
+            echo "── $name"
+            "$RUNNER_TEMP/gitleaks" "$@" --no-banner --no-color --redact --report-format json --report-path "$report" 2>"$log" || rc=$?
+            grep -E 'commits scanned|scanned ~' "$log" || true
+            # git log 出错时 gitleaks 只打 ERR 行，仍以 0 退出并报 no leaks found，所以退出码为 0 也要看日志。
+            if [ "$rc" = 0 ] && ! grep -qE ' (ERR|FTL) ' "$log"; then return; fi
+            if [ "$rc" = 1 ] && grep -q 'leaks found: ' "$log"; then
+              leaks=1
+              jq -r '.[] | [.RuleID, "\(.File):\(.StartLine)", .Commit[0:8]] | @tsv' "$report"
+            fi
+            if [ "$rc" -gt 1 ] || grep -qE ' (ERR|FTL) ' "$log" || ! grep -q 'leaks found: ' "$log"; then
+              broken=1
+              echo "gitleaks 运行出错（退出码 $rc）："
+              grep -E ' (ERR|FTL) ' "$log" || echo "日志里没有 ERR 行，多半是 .gitleaks.toml 写错了，请在本地用同版本的 gitleaks 运行查看"
+            fi
+          }
+          # -m 展开合并提交：只在合并提交里出现、随后又删掉的密钥也要拦住。
+          scan history git . --log-opts="-m HEAD"
+          # 不依赖提交历史，直接看最终检出的内容，作为历史扫描之外的兜底。
+          scan tree dir .
+          if [ "$leaks" = 1 ]; then
+            echo "::error file=.gitleaks.toml::发现疑似密钥（规则、文件、行号、提交见上）。真密钥先轮换；测试夹具怎么写、怎么加例外，见 .gitleaks.toml 开头的说明。"
+          fi
+          if [ "$broken" = 1 ]; then
+            echo "::error::密钥扫描没有正常跑完，不能当作通过。原因见上面“运行出错”一段。"
+          fi
+          [ "$leaks$broken" = 00 ]
 
   signing:
     name: 签名链路演练（临时密钥）

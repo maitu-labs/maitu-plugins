@@ -1,7 +1,12 @@
 # 密钥扫描规则（ci.yml 的“密钥扫描（gitleaks）”任务用）。
-# 默认规则认不出 minisign 私钥，而插件源的签名私钥是这个仓库最要紧的密钥，所以单独补一条。
+# 默认规则认不出 minisign 私钥，而插件源的签名私钥是这个仓库最要紧的密钥，所以单独补一条；文件末尾另有几条补默认规则的缺口。
 # 例外只给现有测试夹具，规则、文件、值三者同时吻合才放行；不要写目录或 *_test.go 通配。
+# 真密钥一旦进了 main：先轮换，再把那几条命中的指纹写进 .gitleaksignore；不要改写历史。
+# 改本文件、加 .gitleaksignore 或 gitleaks:allow 注释都能让扫描变绿，评审时必须看到理由。
 # 不要把服务器地址、域名、账号名写成自定义规则，那等于把它们提交进仓库。
+#
+# 测试夹具这样写就不会报：假 Key 用 sk-test-key 或几个英文单词连起来（sk-not-a-real-key）；假 Cookie 值短于 16 位（sid=test）；
+# 地址里的假口令用 pass、secret；假的飞书令牌短于 16 位。不要写“看起来随机”的长串，它和真密钥分不开。
 title = "market-thermometer-plugins"
 
 [extend]
@@ -29,3 +34,58 @@ description = "验签单测的一次性密钥（无口令），与插件源签�
 condition = "AND"
 paths = ['''^internal/minisign/testdata/plain\.key$''']
 regexes = ['''^RWQAAEIy[A-Za-z0-9+/]+c\+j/8Smrn4syRS76lMMkI2B\+3Z0osB44KFGRd2M=$''']
+
+# 以下几条补默认规则认不出、而本项目会用到的密钥（v9 L3 评审实测）。主仓库和插件仓库保持同一份。
+# 仍然认不出的：纯数字的 Cookie 值、代码里分开写名和值的 Cookie、前面紧贴字母或数字的 sk-、折行的 base64、UTF-16 文件。
+[[rules]]
+id = "feishu-bot-webhook"
+description = "飞书 / Lark 机器人地址"
+regex = '''(?i)open\.(?:feishu\.cn|larksuite\.com)/open-apis/bot/(?:v2/)?hook/([A-Za-z0-9-]{16,})'''
+secretGroup = 1
+entropy = 3
+keywords = ["open-apis/bot"]
+
+[[rules]]
+id = "telegram-bot-token"
+description = "Telegram 机器人令牌（含 api.telegram.org/bot<令牌> 地址）"
+regex = '''(?:^|[^0-9])([0-9]{8,10}:AA[A-Za-z0-9_-]{33})(?:[^A-Za-z0-9_-]|$)'''
+secretGroup = 1
+keywords = [":aa"]
+
+# 前一个字符排除 / . -：新闻地址（/sk-hynix-…）和样式名（.sk-…、--sk-…）不是密钥。
+[[rules]]
+id = "bare-sk-key"
+description = "sk- 开头的模型密钥（旁边没有关键字也算）"
+regex = '''(?:^|[^A-Za-z0-9/.\-]|\\[nrt])(sk-[A-Za-z0-9_-]{20,})'''
+secretGroup = 1
+entropy = 3
+keywords = ["sk-"]
+
+[[rules.allowlists]]
+description = "几个英文单词连起来的值（一眼就是假的夹具、文章标识），不是随机串"
+regexes = ['''^sk-(?:[a-z0-9]{1,15}-)*[a-z]{3,15}-(?:[a-z0-9]{1,15}-)*[a-z]{3,15}(?:-[a-z0-9]{1,15})*$''']
+
+# 熵下限不能再高：随机的 32 位十六进制值约有两成低于 3.5。
+[[rules]]
+id = "cookie-header"
+description = "Cookie 请求头里的会话值"
+regex = '''(?i)cookie["'`]?\s*[:=,]\s*["'`]?(?:[\w.-]+=[^;\s"'`]*;\s*)*?[\w.-]+=([A-Za-z0-9%+/_.=-]{16,})'''
+secretGroup = 1
+entropy = 3
+keywords = ["cookie"]
+
+[[rules]]
+id = "url-credentials"
+description = "地址里带口令（scheme://user:password@host）"
+regex = '''(?i)[a-z][a-z0-9+.-]*://[^\s/:@"'`?#]*:([^\s/@"'`?#]{3,})@[a-z0-9\[]'''
+secretGroup = 1
+keywords = ["://"]
+
+[[rules.allowlists]]
+description = "占位符（$VAR、${VAR}、<password>、{{ .Pass }}）和一眼就是假的口令"
+regexes = [
+  '''^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$''',
+  '''^<[^>]+>$''',
+  '''^\{\{[^}]+\}\}$''',
+  '''^(?i:pass|password|passwd|pwd|secret|s3cret|fixture-pass|x{3,}|\*{3,})$''',
+]
