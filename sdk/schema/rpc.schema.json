@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/mistquay/market-thermometer/main/docs/plugin-protocol/schema/rpc.schema.json",
+  "$id": "https://raw.githubusercontent.com/maitu-labs/maitu/main/docs/plugin-protocol/schema/rpc.schema.json",
   "title": "JSON-RPC 2.0 消息与标准错误码",
   "description": "标准输入输出上按行分隔的 JSON-RPC 2.0。每行一条完整 JSON，stdout 只能输出协议消息，日志写 stderr。单条消息上限 32 MB。",
   "$defs": {

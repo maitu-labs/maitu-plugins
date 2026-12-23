@@ -22,7 +22,7 @@ tools/smoke/         冒烟：按宿主的方式启动插件，走 initialize / 
 tools/registry-gen/  从 GitHub Release 生成 registry.json
 tools/mtsign/        与 minisign 兼容的签名 / 验签工具（私钥只从环境变量读进内存）
 internal/            minisign 格式实现、索引生成逻辑
-minisign.pub         官方插件源公钥（当前是测试密钥，见下文）
+minisign.pub         官方插件源公钥（见下文“签名密钥与仓库配置”）
 ```
 
 ## 规矩
@@ -108,14 +108,17 @@ minisign -V -p minisign.pub -m registry.json        # 或：go run ./tools/mtsig
 
 ## 签名密钥与仓库配置
 
-### 当前公钥（测试密钥，正式发布前由主人更换）
+### 当前公钥
 
 ```
 untrusted comment: minisign public key FE15898B30F1F254
 RWRU8vEwi4kV/nv3KHPgycCFhKl6B5JT13C7SW2zj2IdZKX7KLTKm6/6
 ```
 
-> ⚠️ 这是**测试密钥**：由开发流程临时生成，私钥只存在本仓库的 Actions Secret 里，没有离线备份。正式发布前，主人按下面的步骤换成自己生成并离线备份的密钥。
+这是官方插件源正在使用的签名公钥，主程序里内置的也是这一把。
+
+- 私钥只存在本仓库的 Actions Secret 里，**没有备份**，也取不出来。不要删除或覆盖这两个 Secret，不要删除本仓库或用“新建仓库再推代码”代替转移。
+- 签名只能证明索引来自本仓库、没有被改过。信不信任这个来源、装不装插件，由用户自己决定。
 
 ### 仓库需要的配置
 
@@ -126,31 +129,39 @@ RWRU8vEwi4kV/nv3KHPgycCFhKl6B5JT13C7SW2zj2IdZKX7KLTKm6/6
 | Pages | Settings → Pages → Source | GitHub Actions |
 | Workflow permissions | Settings → Actions → General | Read and write permissions |
 
-主仓库 `market-thermometer` 不需要任何 Secret：公钥不是机密，直接写进主程序代码。
+主仓库不需要和签名有关的 Secret：公钥不是机密，直接写进主程序代码。
 
-### 主人更换正式密钥的步骤
+### 私钥丢失或泄露时怎么换
 
-1. **在自己电脑上生成 Ed25519 密钥**。minisign 2.0 起 `minisign -G` 默认生成 SLH-DSA（后量子）密钥，主程序验不了，**必须加 `-E`**：
+平时用不到。补救办法是重新生成一对密钥，并让主程序在一段时间里同时认新旧两把公钥。已装的插件全程不受影响，只是补好之前发不了新索引、查不了更新。
+
+**先确认真的丢了**（覆盖 Secret 不可逆）。重跑一次 CI 里的“正式签名密钥自检”，看日志：
+
+| 日志 | 说明 |
+|---|---|
+| `仓库没有配置 MT_PLUGIN_MINISIGN_KEY` | 私钥的 Secret 不在了 |
+| `私钥口令错误或私钥已损坏` | 口令的 Secret 不在了，或值不对。口令同样没有备份，按丢失处理 |
+| `不是一对` | 私钥还在，但 `minisign.pub` 被改了。改回来就行，不是丢失 |
+| 装工具、下载依赖之类的报错 | 和密钥无关，重跑 |
+
+**顺序不能乱：主程序先部署，再发布新密钥签的索引。** 顺序反了，已部署的主程序会拒绝新索引。
+
+1. **生成新密钥，直接写进 Secret**，私钥和口令不打印、不留文件、不贴进聊天、Issue 或提交：
 
    ```sh
-   minisign -G -E -p minisign.pub -s minisign.key     # 按提示设置口令
+   k=$(mktemp -d); export NEWPW=$(openssl rand -hex 24)
+   go run ./tools/mtsign keygen -secret-out "$k/key" -pubkey-out "$k/pub" -password-env NEWPW
+   gh secret set MT_PLUGIN_MINISIGN_KEY -R maitu-labs/maitu-plugins < "$k/key"
+   printf %s "$NEWPW" | gh secret set MT_PLUGIN_MINISIGN_PASSWORD -R maitu-labs/maitu-plugins
+   cat "$k/pub"          # 只有公钥可以显示，记下来
+   rm -rf "$k"; unset NEWPW
    ```
 
-   生成后确认公钥第二行以 `RW` 开头（base64 解码后 42 字节、以 `Ed` 开头）。没有 minisign 也可以用本仓库的工具：`MT_PW=口令 go run ./tools/mtsign keygen -password-env MT_PW`。
-2. **离线备份**私钥文件和口令（密码管理器或 U 盘）。私钥丢了只能发新版主程序换公钥。
-3. **写进本仓库的 Secret**（不要把私钥贴进聊天、Issue 或提交）：
-
-   ```sh
-   gh secret set MT_PLUGIN_MINISIGN_KEY -R maitu-labs/maitu-plugins < minisign.key
-   gh secret set MT_PLUGIN_MINISIGN_PASSWORD -R maitu-labs/maitu-plugins   # 按提示粘贴口令
-   ```
-
-   也可以在网页 Settings → Secrets and variables → Actions 里修改。
-4. **同时更新两处公钥**（各开一个 PR）：
-   - 本仓库：替换根目录 `minisign.pub`，并把本 README 的“当前公钥”改掉、去掉“测试密钥”字样。`pages.yml` 签名时会核对私钥与 `minisign.pub` 是否一对，不一致直接失败。
-   - 主仓库：把新公钥加进 `internal/plugin/market/trust.go`（主程序最多同时内置 2 把公钥：当前 + 下一把，方便换钥期间新旧主程序都能验）。
-5. 两个 PR 都合入、主程序新版本部署后，在 Actions 里手动运行一次 `pages`，用新密钥重新签名索引。
-6. 新旧主程序都正常后，在主仓库删掉测试公钥。
+   改用 minisign 命令行生成时**必须加 `-E`**（`minisign -G -E`）：minisign 2.0 起默认生成 SLH-DSA（后量子）密钥，主程序验不了。公钥第二行应以 `RW` 开头。
+2. **主仓库 PR**：把新公钥加进 `internal/plugin/market/trust.go`，和原来那把并列（主程序最多同时内置 2 把）。单测要断言正好解析出 2 把，并核对两个密钥 ID：解析不了的公钥会被悄悄跳过，只看编译通过不够。合并后确认主程序新版本已经部署。
+3. **本仓库 PR**：把根目录 `minisign.pub` 和本 README 的“当前公钥”换成新的。PR 上的“正式签名密钥自检”变绿，就证明新私钥、口令和公钥是一对，再合并。
+4. 在 Actions 里手动运行一次 `pages`，用新密钥重新签名索引。`serial` 照常加 1，不会重来。然后在主程序“系统 → 插件”点“检查更新”。
+5. 新旧主程序都正常后，再在主仓库开 PR 去掉旧公钥。
 
 ## 许可
 
