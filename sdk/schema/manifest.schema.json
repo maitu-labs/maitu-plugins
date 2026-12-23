@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/mistquay/market-thermometer/main/docs/plugin-protocol/schema/manifest.schema.json",
+  "$id": "https://raw.githubusercontent.com/maitu-labs/maitu/main/docs/plugin-protocol/schema/manifest.schema.json",
   "title": "plugin.json 插件清单",
   "description": "v1 字段全部保留；protocolVersion、minHostVersion、provides、markets、maxBatch 为 v2 新增，均可省略，省略时按 v1 处理。builtin 由宿主设置，插件不要写。",
   "type": "object",

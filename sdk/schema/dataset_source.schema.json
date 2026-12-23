@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/mistquay/market-thermometer/main/docs/plugin-protocol/schema/dataset_source.schema.json",
+  "$id": "https://raw.githubusercontent.com/maitu-labs/maitu/main/docs/plugin-protocol/schema/dataset_source.schema.json",
   "title": "dataset_source：宿主定义结构的专题数据集",
   "description": "数据集名与行结构由宿主定义（见 datasets.json），插件不能自造表或字段：宿主不认识的数据集直接忽略，行里多出的字段丢弃，缺必填字段或类型不对时整页拒绝。",
   "$defs": {

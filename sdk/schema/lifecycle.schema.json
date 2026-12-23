@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/mistquay/market-thermometer/main/docs/plugin-protocol/schema/lifecycle.schema.json",
+  "$id": "https://raw.githubusercontent.com/maitu-labs/maitu/main/docs/plugin-protocol/schema/lifecycle.schema.json",
   "title": "通用生命周期：initialize、shutdown、health.check",
   "$defs": {
     "initializeParams": {

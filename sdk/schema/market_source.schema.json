@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/mistquay/market-thermometer/main/docs/plugin-protocol/schema/market_source.schema.json",
+  "$id": "https://raw.githubusercontent.com/maitu-labs/maitu/main/docs/plugin-protocol/schema/market_source.schema.json",
   "title": "market_source：非 A 股市场包（美股、港股等）",
   "description": "每个方法都带 market，且必须是清单 markets 之一。日线 date 为交易所当地日期；分钟 K 与报价时间为 Unix 毫秒。只有声明了对应能力（meta、calendar、securities、search、quotes、bars.daily、bars.intraday、actions、fundamentals，以及 v8 新增的 events、estimates、news、financials）的方法才会被调用；新增能力只扩不改，协议版本仍是 2，老主程序不认识新能力名时不调用、不报错。新增的四个方法一律先答缓存（单次不超过 3 秒）。宿主对返回值按不可信输入校验：数值必须有限且价格为正，时间按升序且不重复，代码必须是请求过的，条数不超过上限。",
   "$defs": {

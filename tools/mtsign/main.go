@@ -5,7 +5,7 @@
 //	mtsign keygen -secret-out minisign.key -pubkey-out minisign.pub [-password-env NAME]
 //
 // sign 只从环境变量读私钥与口令（不读文件、不打印），输出 <文件>.minisig（BLAKE2b 预哈希的 ED 格式，
-// minisign 0.x/2.x 用 -V -P/-p 都能验）。keygen 主要用于 CI 演练；主人生成正式密钥请用 minisign -G -E。
+// minisign 0.x/2.x 用 -V -P/-p 都能验）。keygen 用于 CI 演练，也用于私钥丢失后重新生成（步骤见 README）。
 package main
 
 import (
