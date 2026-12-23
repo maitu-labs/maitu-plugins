@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mistquay/market-thermometer-plugins/sdk/go/mtplugin"
+	"github.com/maitu-labs/maitu-plugins/sdk/go/mtplugin"
 )
 
 // 0.2 新增的四个方法（events.upcoming、estimates.snapshot、news.list、financials.quarterly）共用的状态。

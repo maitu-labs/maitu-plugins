@@ -1,4 +1,4 @@
-module github.com/mistquay/market-thermometer-plugins
+module github.com/maitu-labs/maitu-plugins
 
 go 1.27.3
 

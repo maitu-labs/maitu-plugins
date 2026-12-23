@@ -71,8 +71,8 @@ jobs:
       - name: 协议 Schema 与主仓库一致
         run: |
           # 主仓库 main 上有 docs/plugin-protocol/schema/ 时逐个比对哈希；还没有（P1 未合入）时跳过。
-          api="https://api.github.com/repos/mistquay/market-thermometer/contents/docs/plugin-protocol/schema?ref=main"
-          code=$(curl -sS -o /tmp/schema-list.json -w '%{http_code}' -H "Authorization: Bearer ${{ github.token }}" "$api")
+          api="https://api.github.com/repos/maitu-labs/maitu/contents/docs/plugin-protocol/schema?ref=main"
+          code=$(curl -sSL -o /tmp/schema-list.json -w '%{http_code}' -H "Authorization: Bearer ${{ github.token }}" "$api")
           if [ "$code" = "404" ]; then
             echo "::notice::主仓库 main 还没有协议 Schema，跳过比对"
             exit 0

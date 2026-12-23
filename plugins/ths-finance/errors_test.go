@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mistquay/market-thermometer-plugins/sdk/go/mtplugin"
+	"github.com/maitu-labs/maitu-plugins/sdk/go/mtplugin"
 )
 
 const poolPath = "/api/a-share/special-data/limit-up-pool"

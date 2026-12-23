@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mistquay/market-thermometer-plugins/sdk/go/mtplugin"
-	"github.com/mistquay/market-thermometer-plugins/sdk/schema"
+	"github.com/maitu-labs/maitu-plugins/sdk/go/mtplugin"
+	"github.com/maitu-labs/maitu-plugins/sdk/schema"
 )
 
 // researchFake 用录下来的真实返回（testdata/，2026-12-21 实测）模拟 Yahoo quoteSummary（含 cookie 与 crumb）、

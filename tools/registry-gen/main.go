@@ -2,8 +2,8 @@
 //
 // 线上（pages.yml）：
 //
-//	go run ./tools/registry-gen -repo mistquay/market-thermometer-plugins \
-//	    -previous https://mistquay.github.io/market-thermometer-plugins/registry.json -out site/registry.json
+//	go run ./tools/registry-gen -repo maitu-labs/maitu-plugins \
+//	    -previous https://maitu-labs.github.io/maitu-plugins/registry.json -out site/registry.json
 //
 // 本地演练（ci.yml，不访问网络）：
 //
@@ -11,6 +11,9 @@
 //
 // serial 取线上已发布索引的 serial 加 1（线上返回 404 时从 1 开始）；读取线上索引出现其他错误时直接失败，
 // 不会悄悄从 1 重来（否则宿主的防回放会拒收之后的所有索引）。签名由 tools/mtsign 单独完成。
+//
+// -min-serial 是 serial 的下限：插件源换了地址，新地址上还没有索引（404）时，serial 不能从 1 重来，
+// 要接着旧地址的往上走。pages.yml 里写的下限是旧地址最后一次发布的 serial 加 1。
 package main
 
 import (
@@ -30,7 +33,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mistquay/market-thermometer-plugins/internal/registry"
+	"github.com/maitu-labs/maitu-plugins/internal/registry"
 )
 
 func main() {
@@ -40,6 +43,7 @@ func main() {
 		repo         = flag.String("repo", "", "GitHub 仓库 owner/name（线上模式）")
 		previous     = flag.String("previous", "", "线上已发布的 registry.json 地址，用于递增 serial")
 		serial       = flag.Int64("serial", 0, "直接指定 serial（本地演练用）")
+		minSerial    = flag.Int64("min-serial", 0, "serial 下限：算出来的值更小时用下限（换插件源地址后防止从 1 重来）")
 		out          = flag.String("out", "registry.json", "输出文件")
 		keep         = flag.Int("keep", 5, "每个插件保留的版本数")
 		id           = flag.String("id", "official", "插件源 ID")
@@ -72,11 +76,10 @@ func main() {
 		log.Fatal(err)
 	}
 	if *serial == 0 {
-		prev, err := previousSerial(ctx, client, *previous)
+		*serial, err = nextSerial(ctx, client, *previous, *minSerial)
 		if err != nil {
 			log.Fatal(err)
 		}
-		*serial = prev + 1
 	}
 	reg, err := registry.Build(ctx, releases, fetch, registry.Options{
 		ID: *id, Name: *name, Description: *desc, Serial: *serial, UpdatedAt: time.Now(), Keep: *keep,
@@ -111,6 +114,20 @@ func main() {
 			f.Close()
 		}
 	}
+}
+
+// nextSerial 算出这次发布用的 serial：线上 serial 加 1，比下限小时用下限。读取线上索引失败时返回错误，不用下限顶替。
+func nextSerial(ctx context.Context, c *http.Client, previous string, minSerial int64) (int64, error) {
+	prev, err := previousSerial(ctx, c, previous)
+	if err != nil {
+		return 0, err
+	}
+	next := prev + 1
+	if next < minSerial {
+		log.Printf("serial %d 小于下限 %d，改用下限", next, minSerial)
+		next = minSerial
+	}
+	return next, nil
 }
 
 // previousSerial 读取线上索引的 serial：地址为空或 404 时返回 0。

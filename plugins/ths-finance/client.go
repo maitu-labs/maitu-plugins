@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mistquay/market-thermometer-plugins/sdk/go/mtplugin"
+	"github.com/maitu-labs/maitu-plugins/sdk/go/mtplugin"
 )
 
 // 同花顺金融数据 REST 接口。基址只在测试里替换，不开放成配置项。

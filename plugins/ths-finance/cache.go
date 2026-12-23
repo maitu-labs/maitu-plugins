@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mistquay/market-thermometer-plugins/sdk/go/mtplugin"
+	"github.com/maitu-labs/maitu-plugins/sdk/go/mtplugin"
 )
 
 // 日线 Parquet 缓存（只用于交叉核对和补缺，不当主源）。

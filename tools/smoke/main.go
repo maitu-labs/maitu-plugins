@@ -23,7 +23,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mistquay/market-thermometer-plugins/sdk/schema"
+	"github.com/maitu-labs/maitu-plugins/sdk/schema"
 )
 
 func main() {

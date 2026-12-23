@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mistquay/market-thermometer-plugins/sdk/go/mtplugin"
+	"github.com/maitu-labs/maitu-plugins/sdk/go/mtplugin"
 )
 
 // 通用浏览器 UA，不带任何个人信息。
