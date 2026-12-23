@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mistquay/market-thermometer-plugins/sdk/go/mtplugin"
-	"github.com/mistquay/market-thermometer-plugins/sdk/schema"
+	"github.com/maitu-labs/maitu-plugins/sdk/go/mtplugin"
+	"github.com/maitu-labs/maitu-plugins/sdk/schema"
 )
 
 // yahooNVDA 仿 Yahoo 日线：2024-06-07（拆股前）与 06-10（1 拆 10 当天）、06-11（分红 0.01）。

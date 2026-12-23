@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mistquay/market-thermometer-plugins/sdk/go/mtplugin"
-	"github.com/mistquay/market-thermometer-plugins/sdk/schema"
+	"github.com/maitu-labs/maitu-plugins/sdk/go/mtplugin"
+	"github.com/maitu-labs/maitu-plugins/sdk/schema"
 )
 
 type rpcResp struct {

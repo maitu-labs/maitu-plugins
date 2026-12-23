@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mistquay/market-thermometer-plugins/sdk/go/mtplugin"
+	"github.com/maitu-labs/maitu-plugins/sdk/go/mtplugin"
 	"golang.org/x/text/encoding/simplifiedchinese"
 )
 

@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mistquay/market-thermometer-plugins/sdk/go/mtplugin"
-	"github.com/mistquay/market-thermometer-plugins/sdk/schema"
+	"github.com/maitu-labs/maitu-plugins/sdk/go/mtplugin"
+	"github.com/maitu-labs/maitu-plugins/sdk/schema"
 )
 
 // 测试只连 httptest 假服务，响应取自同花顺官方文档示例（testdata/api/，来源见 testdata/README.md），

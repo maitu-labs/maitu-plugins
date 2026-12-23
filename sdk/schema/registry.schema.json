@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/mistquay/market-thermometer-plugins/main/sdk/schema/registry.schema.json",
+  "$id": "https://raw.githubusercontent.com/maitu-labs/maitu-plugins/main/sdk/schema/registry.schema.json",
   "title": "插件源索引 registry.json（schema 2）",
   "description": "由 tools/registry-gen 从 GitHub Release 生成并用 minisign 签名（registry.json.minisig）。每个插件的 versions 按版本从新到旧排列，最多保留最近 5 个版本供回滚。为兼容只认 schema 1 的老主程序，每个插件同时平铺最新版本的 version 与 downloads。",
   "type": "object",

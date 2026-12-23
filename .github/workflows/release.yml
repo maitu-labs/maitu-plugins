@@ -64,6 +64,6 @@ jobs:
             cat dist/SHA256SUMS
             echo '```'
             echo
-            echo "官方插件源会在几分钟内由 pages 工作流更新并签名：https://mistquay.github.io/market-thermometer-plugins/registry.json"
+            echo "官方插件源会在几分钟内由 pages 工作流更新并签名：https://maitu-labs.github.io/maitu-plugins/registry.json"
           } > "$RUNNER_TEMP/notes.md"
           gh release create "$TAG" dist/*.zip dist/SHA256SUMS --verify-tag --title "$NAME v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"

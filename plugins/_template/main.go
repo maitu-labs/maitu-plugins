@@ -15,7 +15,7 @@ import (
 	"log"
 	"strings"
 
-	"github.com/mistquay/market-thermometer-plugins/sdk/go/mtplugin"
+	"github.com/maitu-labs/maitu-plugins/sdk/go/mtplugin"
 )
 
 //go:embed plugin.json

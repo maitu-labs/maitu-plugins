@@ -4,7 +4,7 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/mistquay/market-thermometer-plugins/sdk/go/mtplugin"
+	"github.com/maitu-labs/maitu-plugins/sdk/go/mtplugin"
 )
 
 // stock_source 角色：只给宿主做日线交叉核对和补缺，数据全部来自本地 Parquet 缓存，不逐只请求同花顺。

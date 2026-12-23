@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mistquay/market-thermometer-plugins/sdk/schema"
+	"github.com/maitu-labs/maitu-plugins/sdk/schema"
 )
 
 // Platforms 是官方插件发布的平台。

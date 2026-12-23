@@ -13,8 +13,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/mistquay/market-thermometer-plugins/sdk/go/mtplugin"
-	"github.com/mistquay/market-thermometer-plugins/sdk/schema"
+	"github.com/maitu-labs/maitu-plugins/sdk/go/mtplugin"
+	"github.com/maitu-labs/maitu-plugins/sdk/schema"
 )
 
 // hostDataset 是宿主 datasets.json 里的一个数据集定义。

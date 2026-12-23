@@ -6,7 +6,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/mistquay/market-thermometer-plugins/sdk/go/mtplugin"
+	"github.com/maitu-labs/maitu-plugins/sdk/go/mtplugin"
 )
 
 // 日 K：Yahoo（带拆股分红事件，可自己复权）→ 腾讯（不复权）→ 东财 push2his（不复权，熔断）。

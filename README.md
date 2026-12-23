@@ -1,11 +1,11 @@
 # market-thermometer-plugins
 
-[market-thermometer（脉图投研）](https://github.com/mistquay/market-thermometer) 的官方插件仓库：Go SDK、官方插件、CI，以及签名发布的官方插件源。
+[market-thermometer（脉图投研）](https://github.com/maitu-labs/maitu) 的官方插件仓库：Go SDK、官方插件、CI，以及签名发布的官方插件源。
 
-- 官方插件源：`https://mistquay.github.io/market-thermometer-plugins/registry.json`
-- 签名：`https://mistquay.github.io/market-thermometer-plugins/registry.json.minisig`（minisign，Ed25519）
+- 官方插件源：`https://maitu-labs.github.io/maitu-plugins/registry.json`
+- 签名：`https://maitu-labs.github.io/maitu-plugins/registry.json.minisig`（minisign，Ed25519）
 - 安装包：GitHub Release 资产（tag `<插件名>/vX.Y.Z`）
-- 协议正文：主仓库 [`docs/plugin-protocol.md`](https://github.com/mistquay/market-thermometer/blob/main/docs/plugin-protocol.md)（方法与字段以 Schema 为准）；主人怎么安装、升级、回滚、排障：主仓库 [`docs/deploy.md` 第 9 节](https://github.com/mistquay/market-thermometer/blob/main/docs/deploy.md#9-插件)。插件在主程序“系统 → 插件”页安装，默认什么都不装，没装时相关入口一个都不出现。
+- 协议正文：主仓库 [`docs/plugin-protocol.md`](https://github.com/maitu-labs/maitu/blob/main/docs/plugin-protocol.md)（方法与字段以 Schema 为准）；主人怎么安装、升级、回滚、排障：主仓库 [`docs/deploy.md` 第 9 节](https://github.com/maitu-labs/maitu/blob/main/docs/deploy.md#9-插件)。插件在主程序“系统 → 插件”页安装，默认什么都不装，没装时相关入口一个都不出现。
 
 ## 目录
 
@@ -97,8 +97,8 @@ git push origin hello/v0.1.1
 ### 校验官方源
 
 ```sh
-curl -fsSLO https://mistquay.github.io/market-thermometer-plugins/registry.json
-curl -fsSLO https://mistquay.github.io/market-thermometer-plugins/registry.json.minisig
+curl -fsSLO https://maitu-labs.github.io/maitu-plugins/registry.json
+curl -fsSLO https://maitu-labs.github.io/maitu-plugins/registry.json.minisig
 minisign -V -p minisign.pub -m registry.json        # 或：go run ./tools/mtsign verify -pubkey minisign.pub registry.json
 ```
 
@@ -141,8 +141,8 @@ RWRU8vEwi4kV/nv3KHPgycCFhKl6B5JT13C7SW2zj2IdZKX7KLTKm6/6
 3. **写进本仓库的 Secret**（不要把私钥贴进聊天、Issue 或提交）：
 
    ```sh
-   gh secret set MT_PLUGIN_MINISIGN_KEY -R mistquay/market-thermometer-plugins < minisign.key
-   gh secret set MT_PLUGIN_MINISIGN_PASSWORD -R mistquay/market-thermometer-plugins   # 按提示粘贴口令
+   gh secret set MT_PLUGIN_MINISIGN_KEY -R maitu-labs/maitu-plugins < minisign.key
+   gh secret set MT_PLUGIN_MINISIGN_PASSWORD -R maitu-labs/maitu-plugins   # 按提示粘贴口令
    ```
 
    也可以在网页 Settings → Secrets and variables → Actions 里修改。

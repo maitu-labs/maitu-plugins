@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mistquay/market-thermometer-plugins/sdk/schema"
+	"github.com/maitu-labs/maitu-plugins/sdk/schema"
 )
 
 func makeZip(t *testing.T, files map[string]string) []byte {

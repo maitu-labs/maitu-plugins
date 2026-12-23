@@ -14,7 +14,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/mistquay/market-thermometer-plugins/internal/minisign"
+	"github.com/maitu-labs/maitu-plugins/internal/minisign"
 )
 
 func main() {

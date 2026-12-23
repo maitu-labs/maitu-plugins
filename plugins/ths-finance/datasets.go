@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mistquay/market-thermometer-plugins/sdk/go/mtplugin"
+	"github.com/maitu-labs/maitu-plugins/sdk/go/mtplugin"
 )
 
 // 数据集 ID 与行结构由宿主定义（sdk/schema/datasets.json），这里只按宿主的字段名填值：

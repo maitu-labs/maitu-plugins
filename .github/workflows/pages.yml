@@ -17,7 +17,7 @@ concurrency:
 
 env:
   CGO_ENABLED: "0"
-  SITE_URL: https://mistquay.github.io/market-thermometer-plugins
+  SITE_URL: https://maitu-labs.github.io/maitu-plugins
 
 jobs:
   build:
@@ -33,11 +33,13 @@ jobs:
           go-version-file: go.mod
       - name: 安装 minisign 命令行（Ubuntu 官方源，用于独立验签）
         run: sudo apt-get update -qq && sudo apt-get install -y -qq minisign && minisign -v
-      - name: 从 Release 生成索引（serial = 线上 serial + 1）
+      - name: 从 Release 生成索引（serial = 线上 serial + 1，不低于下限）
         id: gen
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: go run ./tools/registry-gen -repo "${{ github.repository }}" -previous "$SITE_URL/registry.json" -out site/registry.json
+        # -min-serial：插件源换到新地址之前，旧地址最后一次发布的 serial 是 10。新地址上第一次发布时线上还没有索引，
+        # 没有这个下限 serial 会从 1 重来，主程序的防回放会拒收。只能调大，不能调小或删掉。
+        run: go run ./tools/registry-gen -repo "${{ github.repository }}" -previous "$SITE_URL/registry.json" -min-serial 11 -out site/registry.json
       - name: 签名（私钥只从 Secret 读进内存）
         env:
           MT_PLUGIN_MINISIGN_KEY: ${{ secrets.MT_PLUGIN_MINISIGN_KEY }}
