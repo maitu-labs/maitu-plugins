@@ -77,7 +77,7 @@ func (s *service) daily(ctx context.Context, req dailyParams) (dailyResult, erro
 			s.p.Logf("腾讯日线失败，改用东财：%v", e2)
 			var e3 error
 			if bars, e3 = s.emDaily(ctx, sym, req.From, req.To); e3 != nil {
-				return dailyResult{}, asRPCError("美股日线", fmt.Errorf("Yahoo：%v；腾讯：%v；东财：%v", err, e2, e3))
+				return dailyResult{}, asRPCError("美股日线", fmt.Errorf("Yahoo：%w；腾讯：%v；东财：%v", err, e2, e3))
 			}
 		}
 	} else if err != nil {
@@ -205,7 +205,7 @@ func (s *service) intraday(ctx context.Context, req intradayParams) (intradayRes
 			s.p.Logf("Yahoo 分钟线失败，改用东财：%v", err)
 			var e2 error
 			if bars, e2 = s.emIntraday(ctx, sym, mins, from, to); e2 != nil {
-				return intradayResult{}, asRPCError("美股分钟线", fmt.Errorf("Yahoo：%v；东财：%v", err, e2))
+				return intradayResult{}, asRPCError("美股分钟线", fmt.Errorf("Yahoo：%w；东财：%v", err, e2))
 			}
 		}
 	}
