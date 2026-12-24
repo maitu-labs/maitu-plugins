@@ -58,11 +58,19 @@ func TestLimiterWait(t *testing.T) {
 	if time.Since(start) < 15*time.Millisecond {
 		t.Fatal("Wait 应按速率等待")
 	}
+	// 期限内等不到令牌：立即返回，不白等，也不占用令牌
 	slow := NewLimiter(1, 1)
 	_ = slow.Wait(ctx)
-	cctx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	if err := slow.Wait(cctx); err == nil {
-		t.Fatal("ctx 结束时应返回错误")
+	start = time.Now()
+	if err := slow.Wait(cctx); err != context.DeadlineExceeded {
+		t.Fatalf("应返回 DeadlineExceeded：%v", err)
+	}
+	if time.Since(start) > time.Second {
+		t.Fatal("等不到令牌应立即返回")
+	}
+	if d := slow.reserve(); d > time.Minute {
+		t.Fatalf("放弃的令牌应归还：下一个要等 %v", d)
 	}
 }

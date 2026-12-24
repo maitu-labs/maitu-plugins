@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/maitu-labs/maitu-plugins/sdk/go/mtplugin"
@@ -77,7 +79,7 @@ func (s *service) daily(ctx context.Context, req dailyParams) (dailyResult, erro
 			s.p.Logf("腾讯日线失败，改用东财：%v", e2)
 			var e3 error
 			if bars, e3 = s.emDaily(ctx, sym, req.From, req.To); e3 != nil {
-				return dailyResult{}, asRPCError("美股日线", fmt.Errorf("Yahoo：%v；腾讯：%v；东财：%v", err, e2, e3))
+				return dailyResult{}, barsError("美股日线", err, backupErr{"腾讯", e2}, backupErr{"东财", e3})
 			}
 		}
 	} else if err != nil {
@@ -121,6 +123,7 @@ func (s *service) yahooDaily(ctx context.Context, sym, from, to, adjust string) 
 		return nil, err
 	}
 	splits := r.splits()
+	s.rememberEvents(sym, from, splits, r.dividends())
 	out := []dailyBar{}
 	for _, b := range r.bars() {
 		date := nyDate(time.Unix(b.T, 0))
@@ -146,6 +149,36 @@ func (s *service) yahooDaily(ctx context.Context, sym, from, to, adjust string) 
 		out = append(out, bar)
 	}
 	return out, nil
+}
+
+type backupErr struct {
+	name string
+	err  error
+}
+
+// barsError 是 K 线几个源都没取到时的错误。Yahoo 只是额度用完时报普通错误（几秒后就有，见 errLimited），
+// 备用源真的出错也写进说明；其余情况报“上游不可用”，不带上 Yahoo 的错误类型——
+// 按 429 报成限流的话，宿主会把整个插件冷却几分钟，连报价一起停。
+func barsError(what string, yahoo error, backups ...backupErr) error {
+	var all, failed []string
+	for _, b := range backups {
+		if b.err == nil {
+			continue
+		}
+		msg := b.name + "：" + b.err.Error()
+		all = append(all, msg)
+		if !errors.Is(b.err, errSkipped) {
+			failed = append(failed, msg)
+		}
+	}
+	if errors.Is(yahoo, errLimited) {
+		msg := what + "：短时间内请求太多，正在等 Yahoo 的额度，几秒后再试"
+		if len(failed) > 0 {
+			msg += "（备用源也没取到，" + strings.Join(failed, "；") + "）"
+		}
+		return mtplugin.NewError(mtplugin.CodeServerError, msg, nil)
+	}
+	return asRPCError(what, fmt.Errorf("Yahoo：%v；%s", yahoo, strings.Join(all, "；")))
 }
 
 type intradayParams struct {
@@ -192,17 +225,20 @@ func (s *service) intraday(ctx context.Context, req intradayParams) (intradayRes
 	if to.Sub(from) > span {
 		from = to.Add(-span) // 跨度超过上限时保留最近的一段
 	}
-	ctx = patient(ctx)
 	res := intradayResult{Bars: []intradayBar{}}
 	if !to.After(from) {
 		return res, nil
 	}
-	bars, err := s.yahooIntraday(ctx, sym, req.Period, from, to)
-	if err != nil {
-		s.p.Logf("Yahoo 分钟线失败，改用东财：%v", err)
-		var e2 error
-		if bars, e2 = s.emIntraday(ctx, sym, mins, from, to); e2 != nil {
-			return intradayResult{}, asRPCError("美股分钟线", fmt.Errorf("Yahoo：%v；东财：%v", err, e2))
+	bars, ok := s.sessionMinutes(ctx, sym, req.Period, from, to)
+	if !ok {
+		ctx = patientFor(ctx, intradayWait)
+		var err error
+		if bars, err = s.yahooIntraday(ctx, sym, req.Period, from, to); err != nil {
+			s.p.Logf("Yahoo 分钟线失败，改用东财：%v", err)
+			var e2 error
+			if bars, e2 = s.emIntraday(ctx, sym, mins, from, to); e2 != nil {
+				return intradayResult{}, barsError("美股分钟线", err, backupErr{"东财", e2})
+			}
 		}
 	}
 	by := map[int64]intradayBar{}
@@ -229,7 +265,31 @@ func (s *service) yahooIntraday(ctx context.Context, sym, period string, from, t
 	if err != nil {
 		return nil, err
 	}
-	src := r.bars()
+	return regularBars(r.bars()), nil
+}
+
+// sessionMinutes 用报价那次请求带回的当天 1 分钟线回答“当天分时”：看盘页的报价和分时几乎同时来，合起来只打一次 Yahoo。
+// 只在请求的是最近一场时合用，更早的日子直接按区间取。最近一场就是美东今天时，没有报价也由这里先取；
+// 盘前、周末、节假日则只用刚取过或正在取的报价，不为分时另取——单看分时在任何时候都只打一次。
+// 取不到、日期对不上时 ok 为 false，照旧单独请求。
+func (s *service) sessionMinutes(ctx context.Context, sym, period string, from, to time.Time) ([]intradayBar, bool) {
+	now := s.f.now()
+	latest := latestSessionDate(now)
+	if period != "1m" || nyDate(from) != latest || nyDate(to) != latest {
+		return nil, false
+	}
+	if latest != nyDate(now) && !s.yahooQuoteInHand(sym, yahooQuoteTTL) {
+		return nil, false
+	}
+	_, src, err := s.yahooQuote(ctx, sym, yahooQuoteTTL)
+	if err != nil || len(src) == 0 || nyDate(time.Unix(src[0].T, 0)) != nyDate(from) {
+		return nil, false
+	}
+	return regularBars(src), true
+}
+
+// regularBars 把 Yahoo 的分钟线换成协议格式：去掉盘中的实时点，收盘竞价并进最后一根。
+func regularBars(src []ohlcv) []intradayBar {
 	out := make([]intradayBar, 0, len(src))
 	for _, b := range src {
 		// 盘中 Yahoo 会在最后追加一个“实时点”，时间戳是最新成交时刻（不在整分钟上），和当前这根重复，去掉。
@@ -239,7 +299,7 @@ func (s *service) yahooIntraday(ctx context.Context, sym, period string, from, t
 		}
 		out = append(out, intradayBar{T: b.T * 1000, O: b.O, H: b.H, L: b.L, C: b.C, V: b.V})
 	}
-	return mergeClosingPrint(out), nil
+	return mergeClosingPrint(out)
 }
 
 // mergeClosingPrint 处理收盘后 Yahoo 在常规时段结束时刻（16:00，提前收盘日 13:00）另给的一根“收盘竞价”K 线
@@ -271,6 +331,36 @@ func mergeClosingPrint(bars []intradayBar) []intradayBar {
 	return out
 }
 
+// 宿主补一只的日线时，紧接着用同一个起始日问公司行动；日线那次请求已经带了拆股和分红，短时间内直接用，少打一次 Yahoo。
+const yahooEventsTTL = time.Minute
+
+type yahooEventsEntry struct {
+	at     time.Time
+	from   string // 覆盖的起始日（美东日期）
+	splits []splitEvent
+	divs   []divEvent
+}
+
+func (s *service) rememberEvents(sym, from string, splits []splitEvent, divs []divEvent) {
+	s.yahooMu.Lock()
+	defer s.yahooMu.Unlock()
+	if len(s.yahooEvents) > 200 {
+		clear(s.yahooEvents)
+	}
+	s.yahooEvents[sym] = yahooEventsEntry{at: s.f.now(), from: from, splits: splits, divs: divs}
+}
+
+// recentEvents 返回刚刚随日线取到、覆盖 from 的拆股与分红。
+func (s *service) recentEvents(sym, from string) ([]splitEvent, []divEvent, bool) {
+	s.yahooMu.Lock()
+	defer s.yahooMu.Unlock()
+	e, ok := s.yahooEvents[sym]
+	if !ok || e.from > from || s.f.now().Sub(e.at) >= yahooEventsTTL {
+		return nil, nil, false
+	}
+	return e.splits, e.divs, true
+}
+
 type actionsParams struct {
 	Market string `json:"market"`
 	Symbol string `json:"symbol"`
@@ -300,17 +390,21 @@ func (s *service) actions(ctx context.Context, req actionsParams) (actionsResult
 	if _, isIndex := indexOf(sym); isIndex {
 		return res, nil
 	}
-	start, _ := nyMidnight(req.From)
-	r, err := s.yahooChart(patient(ctx), yahooChartPath(sym, "1mo", start, s.f.now().Add(24*time.Hour), true))
-	if err != nil {
-		return actionsResult{}, asRPCError("美股公司行动", err)
+	splits, divs, ok := s.recentEvents(sym, req.From)
+	if !ok {
+		start, _ := nyMidnight(req.From)
+		r, err := s.yahooChart(patient(ctx), yahooChartPath(sym, "1mo", start, s.f.now().Add(24*time.Hour), true))
+		if err != nil {
+			return actionsResult{}, asRPCError("美股公司行动", err)
+		}
+		splits, divs = r.splits(), r.dividends()
 	}
-	for _, sp := range r.splits() {
+	for _, sp := range splits {
 		if d := nyDate(time.Unix(sp.T, 0)); d >= req.From {
 			res.Items = append(res.Items, action{ExDate: d, Split: sp.Ratio})
 		}
 	}
-	for _, dv := range r.dividends() {
+	for _, dv := range divs {
 		if d := nyDate(time.Unix(dv.T, 0)); d >= req.From {
 			res.Items = append(res.Items, action{ExDate: d, CashDiv: dv.Amount})
 		}

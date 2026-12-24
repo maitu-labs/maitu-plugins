@@ -23,13 +23,19 @@ const (
 	limiterWait = 3 * time.Second
 	// patientWait 是 K 线、清单这类不赶时间的请求等令牌的上限（宿主单次调用 60 秒超时）。
 	patientWait = 25 * time.Second
+	// intradayWait 是分钟 K 等令牌的上限：宿主只等 20 秒，等不到要留时间换备用源。
+	intradayWait = 12 * time.Second
+	// quoteTokenWait：各源的额度都用完时，报价最多再等这么久（宿主只等 10 秒）。
+	quoteTokenWait = 8 * time.Second
 )
 
 type patienceKey struct{}
 
 // patient 标记这次调用不赶时间：限速时多等一会儿，而不是马上换备用源。
-func patient(ctx context.Context) context.Context {
-	return context.WithValue(ctx, patienceKey{}, patientWait)
+func patient(ctx context.Context) context.Context { return patientFor(ctx, patientWait) }
+
+func patientFor(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, patienceKey{}, d)
 }
 
 // upstream 是一个上游接口：独立限速、连续失败熔断、统计计入 health.check（按真实主机名）。
@@ -55,6 +61,10 @@ func (u *upstream) cooling(now time.Time) (time.Time, bool) {
 
 // errSkipped 表示请求没有发出（熔断中、限速等不到令牌、测试中被屏蔽），调用方应换备用源。
 var errSkipped = errors.New("请求未发出")
+
+// errLimited 表示只是本地限速额度用完了，上游没有问题，几秒后就有。不能报成“上游不可用”（-32003）：
+// 宿主连续收到 5 次会把整个插件冷却 10 分钟，快速翻几只股票就会触发。
+var errLimited = fmt.Errorf("额度用完：%w", errSkipped)
 
 type upstreamError struct {
 	host   string
@@ -116,7 +126,7 @@ func (f *fetcher) fetchRaw(ctx context.Context, client *http.Client, u *upstream
 		if ctx.Err() != nil {
 			return 0, nil, ctx.Err()
 		}
-		return 0, nil, fmt.Errorf("%s 限速中：%w", u.host, errSkipped)
+		return 0, nil, fmt.Errorf("%s 限速中：%w", u.host, errLimited)
 	}
 	rctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
@@ -201,7 +211,7 @@ func trimURLError(err error) error {
 	return err
 }
 
-// asRPCError 把上游错误转成协议错误码：限流 → -32029，其余 → -32003。
+// asRPCError 把上游错误转成协议错误码：上游限流 → -32029，只是本地额度用完 → -32000（见 errLimited），其余 → -32003。
 func asRPCError(what string, err error) error {
 	if err == nil {
 		return nil
@@ -209,6 +219,9 @@ func asRPCError(what string, err error) error {
 	var rpc *mtplugin.Error
 	if errors.As(err, &rpc) {
 		return rpc
+	}
+	if errors.Is(err, errLimited) {
+		return mtplugin.NewError(mtplugin.CodeServerError, what+"：短时间内请求太多，正在等免费源的额度，几秒后再试", nil)
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return mtplugin.UpstreamUnavailable(what+"超时", "")

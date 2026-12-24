@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
@@ -203,6 +204,10 @@ func slowError(what, host string, err error) error {
 	}
 	if err == errInternal {
 		return mtplugin.UpstreamUnavailable(what+"：插件内部错误，稍后再试", host)
+	}
+	if errors.Is(err, errLimited) {
+		// 宿主对资讯、季度财务按方法单独冷却，-32003 不连累报价，而且只有它才会过几秒再问；所以不用 asRPCError 的普通错误
+		return mtplugin.UpstreamUnavailable(what+"：正在等上游的额度，稍后再试", host)
 	}
 	return asRPCError(what, err)
 }

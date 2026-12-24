@@ -277,7 +277,7 @@ func testService(t *testing.T, at time.Time, lag map[string]time.Duration) (*fak
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	b := bases{Yahoo: srv.URL, TencentQt: srv.URL, TencentK: srv.URL, Smartbox: srv.URL, EMDelay: srv.URL, EMHis: srv.URL, Nasdaq: srv.URL}
-	_, s := newPlugin(b, options{client: srv.Client(), now: clock.now, noLimit: true, lag: lag})
+	_, s := newPlugin(b, options{client: srv.Client(), now: clock.now, noLimit: true, syncCheck: true, lag: lag})
 	return f, s, clock
 }
 
