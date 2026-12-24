@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/maitu-labs/maitu-plugins/sdk/go/mtplugin"
 )
 
 // 第一次打开一只股票：宿主依次要报价、1 分钟线、日线、公司行动。报价和分时是同一份上游数据，日线和拆股分红也是，
@@ -100,6 +103,38 @@ func TestQuoteSkipsYahooAtOnceWhenOutOfTokens(t *testing.T) {
 	}
 	if f.hitsOf("yahoo") != 0 {
 		t.Fatal("没有额度时不应请求 Yahoo")
+	}
+}
+
+// 各源的额度都用完：报价等最先补上的那个；实在等不到时报普通错误，不能报“上游不可用”——
+// 宿主连续收到 5 次会把整个插件冷却 10 分钟，快速翻几只股票就会触发。
+func TestAllSourcesOutOfTokens(t *testing.T) {
+	_, s, _ := testService(t, time.Date(2026, 12, 19, 15, 0, 0, 0, time.UTC), nil)
+	drain := func(perMin float64) {
+		for _, u := range []*upstream{s.yahoo, s.emDelay, s.tencentQt, s.emHis} {
+			u.limiter = mtplugin.NewLimiter(perMin, 1)
+			u.limiter.Allow()
+		}
+	}
+	req := quotesParams{Market: "US", Symbols: []string{"AAPL"}}
+	drain(15) // 4 秒后各有一个
+	if r, err := s.quotes(context.Background(), req); err != nil || len(r.Items) != 1 {
+		t.Fatalf("应等到额度后给出报价：%+v %v", r, err)
+	}
+	drain(1)
+	start := time.Now()
+	_, err1 := s.quotes(context.Background(), quotesParams{Market: "US", Symbols: []string{"NVDA"}})
+	open := time.Date(2026, 12, 17, 14, 30, 0, 0, time.UTC)
+	_, err2 := s.intraday(context.Background(), intradayParams{Market: "US", Symbol: "NVDA", Period: "5m", From: open.UnixMilli(), To: open.Add(time.Hour).UnixMilli()})
+	_, err3 := s.fundamentals(context.Background(), fundamentalsParams{Market: "US", Symbols: []string{"NVDA"}})
+	for i, err := range []error{err1, err2, err3} {
+		var e *mtplugin.Error
+		if !errors.As(err, &e) || e.Code != mtplugin.CodeServerError || !strings.Contains(e.Message, "额度") {
+			t.Errorf("第 %d 个：额度用完应报普通错误：%v", i+1, err)
+		}
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("一分钟才有额度，应马上报错：%v", d)
 	}
 }
 

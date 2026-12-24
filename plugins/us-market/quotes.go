@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -106,7 +107,7 @@ func (s *service) quotes(ctx context.Context, req quotesParams) (quotesResult, e
 	order = s.mon.demote(order)
 
 	got := map[string]quote{}
-	var errs []string
+	var errs, limited []string
 	for _, src := range order {
 		missing := slices.DeleteFunc(slices.Clone(syms), func(sym string) bool { _, ok := got[sym]; return ok })
 		if len(missing) == 0 {
@@ -118,6 +119,23 @@ func (s *service) quotes(ctx context.Context, req quotesParams) (quotesResult, e
 		}
 		if err != nil {
 			errs = append(errs, sourceLabel[src]+"："+err.Error())
+			if errors.Is(err, errLimited) {
+				limited = append(limited, src)
+			}
+		}
+	}
+	if len(got) == 0 && len(limited) > 0 {
+		// 有源只是额度用完：等最先补上的那个，等不到再报错
+		wctx, cancel := context.WithTimeout(patientFor(ctx, quoteTokenWait), quoteTokenWait)
+		for _, src := range limited {
+			if qs, _ := s.fetchQuotes(wctx, src, syms, len(syms) > 1); len(qs) > 0 {
+				got = qs
+				break
+			}
+		}
+		cancel()
+		if len(got) == 0 {
+			return quotesResult{}, asRPCError("美股报价", errLimited)
 		}
 	}
 	if len(got) == 0 && len(errs) > 0 {
