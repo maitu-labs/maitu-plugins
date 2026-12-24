@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -68,18 +69,92 @@ func TestOpeningStockSharesYahooRequests(t *testing.T) {
 	}
 }
 
-// 请求的不是报价那一天（盘前看上一场、5 分钟线）：照旧单独取，不拿别的日子的分钟线冒充。
-func TestSessionMinutesOnlyForQuoteDay(t *testing.T) {
-	f, s, _ := testService(t, regularNow, nil)
-	day := time.Date(2026, 12, 16, 14, 30, 0, 0, time.UTC)
-	var paths []url.Values
-	f.yahoo = func(w http.ResponseWriter, sym string, q url.Values) { paths = append(paths, q); f.yahooQuote(w, sym) }
-	r, err := s.intraday(context.Background(), intradayParams{Market: "US", Symbol: "AAPL", Period: "1m", From: day.UnixMilli(), To: day.Add(390 * time.Minute).UnixMilli()})
-	if err != nil || len(r.Bars) != 0 {
-		t.Fatalf("12-17 的分钟线不能当成 12-16 的：%d 根 %v", len(r.Bars), err)
+// 单看某一天的分时（日 K 双击看历史某日、数据健康页抽查上一场）：不管那天是不是最近一场，都只打 1 次 Yahoo，
+// 而且拿到的是那一天的数据。假上游按 yahooDay 给 range=1d，模拟 Yahoo 在各个时刻认为的“当天”。
+func TestIntradayAloneAsksYahooOnce(t *testing.T) {
+	et := func(mo time.Month, d, h, m int) time.Time { return time.Date(2026, mo, d, h, m, 0, 0, nyLoc) }
+	for _, c := range []struct {
+		name     string
+		now      time.Time
+		day      time.Time // 请求哪一场（09:30）
+		minutes  int
+		yahooDay time.Time // range=1d 返回哪一场
+	}{
+		{"盘中看一周前", et(12, 17, 10, 30), et(12, 10, 9, 30), 390, et(12, 17, 9, 30)},
+		{"盘中看上一场", et(12, 17, 10, 30), et(12, 16, 9, 30), 390, et(12, 17, 9, 30)},
+		{"盘中看当天", et(12, 17, 10, 30), et(12, 17, 9, 30), 60, et(12, 17, 9, 30)},
+		{"收盘后看当天", et(12, 17, 17, 0), et(12, 17, 9, 30), 390, et(12, 17, 9, 30)},
+		{"盘前看上一场", et(12, 17, 8, 0), et(12, 16, 9, 30), 390, et(12, 16, 9, 30)},
+		{"盘前看上一场，Yahoo 已经翻到当天", et(12, 17, 8, 0), et(12, 16, 9, 30), 390, et(12, 17, 9, 30)},
+		{"盘前看更早一场", et(12, 17, 8, 0), et(12, 15, 9, 30), 390, et(12, 16, 9, 30)},
+		{"周末看周五", et(12, 19, 11, 0), et(12, 18, 9, 30), 390, et(12, 18, 9, 30)},
+		{"周末看周四", et(12, 19, 11, 0), et(12, 17, 9, 30), 390, et(12, 18, 9, 30)},
+		{"圣诞休市看平安夜半日市", et(12, 25, 11, 0), et(12, 24, 9, 30), 210, et(12, 24, 9, 30)},
+		{"圣诞休市看 12-23", et(12, 25, 11, 0), et(12, 23, 9, 30), 390, et(12, 24, 9, 30)},
+		{"半日市收盘后看当天", et(12, 24, 14, 0), et(12, 24, 9, 30), 210, et(12, 24, 9, 30)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, s, _ := testService(t, c.now, nil)
+			f.yahoo = yahooMinutes(c.yahooDay)
+			to := c.day.Add(time.Duration(c.minutes) * time.Minute)
+			r, err := s.intraday(context.Background(), intradayParams{Market: "US", Symbol: "AAPL", Period: "1m", From: c.day.UnixMilli(), To: to.UnixMilli()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := f.hitsOf("yahoo"); n != 1 {
+				t.Errorf("应只打 1 次 Yahoo，实际 %d 次", n)
+			}
+			if len(r.Bars) < c.minutes || r.Bars[0].T != c.day.UnixMilli() || nyDate(time.UnixMilli(r.Bars[len(r.Bars)-1].T)) != nyDate(c.day) {
+				t.Errorf("应为 %s 的 %d 根：%d 根", nyDate(c.day), c.minutes, len(r.Bars))
+			}
+		})
 	}
-	if last := paths[len(paths)-1]; last.Get("period1") == "" {
-		t.Fatalf("应按区间单独请求：%v", paths)
+}
+
+// 休市时报价刚取过：最近一场的分时直接用它带回的分钟线；Yahoo 给的不是那一场时单独再取，不拿别的日子冒充。
+func TestClosedMarketSharesQuoteMinutes(t *testing.T) {
+	day := time.Date(2026, 12, 24, 9, 30, 0, 0, nyLoc) // 平安夜半日市
+	for _, c := range []struct {
+		yahooDay time.Time
+		hits     int
+	}{{day, 1}, {day.AddDate(0, 0, -1), 2}} {
+		f, s, _ := testService(t, time.Date(2026, 12, 25, 11, 0, 0, 0, nyLoc), nil)
+		f.yahoo = yahooMinutes(c.yahooDay)
+		if _, err := s.quotes(context.Background(), quotesParams{Market: "US", Symbols: []string{"AAPL"}}); err != nil {
+			t.Fatal(err)
+		}
+		r, err := s.intraday(context.Background(), intradayParams{Market: "US", Symbol: "AAPL", Period: "1m", From: day.UnixMilli(), To: day.Add(210 * time.Minute).UnixMilli()})
+		if err != nil || len(r.Bars) != 210 || r.Bars[0].T != day.UnixMilli() {
+			t.Fatalf("应为 12-24 的 210 根：%d 根 %v", len(r.Bars), err)
+		}
+		if n := f.hitsOf("yahoo"); n != c.hits {
+			t.Errorf("Yahoo 给 %s 时应打 %d 次，实际 %d 次", nyDate(c.yahooDay), c.hits, n)
+		}
+	}
+}
+
+// yahooMinutes 仿 Yahoo 的 1 分钟线：带 period1/period2 时给那个区间所在的那一场，range=1d 时给 last 那一场。
+func yahooMinutes(last time.Time) func(http.ResponseWriter, string, url.Values) {
+	return func(w http.ResponseWriter, sym string, q url.Values) {
+		open := last
+		if p := q.Get("period1"); p != "" {
+			n, _ := strconv.ParseInt(p, 10, 64)
+			open = time.Unix(n, 0)
+		}
+		minutes := 390
+		if open.In(nyLoc).Format(time.DateOnly) == "2026-12-24" {
+			minutes = 210
+		}
+		var ts []int64
+		var px, vol []float64
+		for i := range minutes {
+			ts, px, vol = append(ts, open.Unix()+int64(i)*60), append(px, 100), append(vol, 10)
+		}
+		writeJSON(w, map[string]any{"chart": map[string]any{"result": []any{map[string]any{
+			"meta":       map[string]any{"symbol": sym, "regularMarketPrice": 100.0, "regularMarketTime": ts[len(ts)-1], "previousClose": 99.0},
+			"timestamp":  ts,
+			"indicators": map[string]any{"quote": []any{map[string]any{"open": px, "high": px, "low": px, "close": px, "volume": vol}}},
+		}}, "error": nil}})
 	}
 }
 
@@ -135,6 +210,56 @@ func TestAllSourcesOutOfTokens(t *testing.T) {
 	}
 	if d := time.Since(start); d > 2*time.Second {
 		t.Errorf("一分钟才有额度，应马上报错：%v", d)
+	}
+}
+
+// 资讯、季度财务等额度时仍报 -32003：宿主对这两个方法单独冷却，不连累整个插件，而且只有 -32003 才会过几秒再问；
+// 报普通错误的话，资讯会当成失败缓存一分钟，财务会直接记成失败。
+func TestResearchOutOfTokensStaysRetryable(t *testing.T) {
+	_, _, s, _ := researchService(t, researchNow, options{})
+	for _, u := range []*upstream{s.tNews, s.emData, s.qtAux} {
+		u.limiter = mtplugin.NewLimiter(1, 1)
+		u.limiter.Allow()
+	}
+	_, err1 := s.newsList(context.Background(), newsParams{Market: "US", Symbol: "AAPL"})
+	_, err2 := s.financialsQuarterly(context.Background(), finParams{Market: "US", Symbol: "AAPL"})
+	for i, err := range []error{err1, err2} {
+		if !isCode(err, mtplugin.CodeUpstreamUnavailable) {
+			t.Errorf("第 %d 个应回 -32003：%v", i+1, err)
+		}
+	}
+}
+
+// 分钟线、日线的备用源真的出错：Yahoo 在等额度时，说明里要写出备用源的错；Yahoo 自己 429 时仍按“上游不可用”报，
+// 不能报 -32029——宿主会把整个插件冷却 5 分钟，连报价一起停。
+func TestBackupFailureIsReported(t *testing.T) {
+	open := time.Date(2026, 12, 17, 14, 30, 0, 0, time.UTC)
+	call := func(s *service) (error, error) {
+		s.venues.learn("AAPL", venueNasdaq)
+		_, err1 := s.intraday(context.Background(), intradayParams{Market: "US", Symbol: "AAPL", Period: "5m", From: open.UnixMilli(), To: open.Add(time.Hour).UnixMilli()})
+		_, err2 := s.daily(context.Background(), dailyParams{Market: "US", Symbol: "AAPL", From: "2026-12-10", To: "2026-12-16"})
+		return err1, err2
+	}
+	f, s, _ := testService(t, regularNow, nil)
+	f.set("emh", http.StatusBadGateway)
+	f.set("tk", http.StatusBadGateway)
+	s.yahoo.limiter = mtplugin.NewLimiter(1, 1)
+	s.yahoo.limiter.Allow()
+	err1, err2 := call(s)
+	for i, err := range []error{err1, err2} {
+		if !isCode(err, mtplugin.CodeServerError) || !strings.Contains(err.Error(), "额度") || !strings.Contains(err.Error(), "HTTP 502") {
+			t.Errorf("第 %d 个应同时写明等额度和备用源的错：%v", i+1, err)
+		}
+	}
+	f, s, _ = testService(t, regularNow, nil)
+	f.set("emh", http.StatusBadGateway)
+	f.set("tk", http.StatusBadGateway)
+	f.set("yahoo", http.StatusTooManyRequests)
+	err1, err2 = call(s)
+	for i, err := range []error{err1, err2} {
+		if !isCode(err, mtplugin.CodeUpstreamUnavailable) {
+			t.Errorf("第 %d 个：Yahoo 429 且备用源失败应回 -32003：%v", i+1, err)
+		}
 	}
 }
 

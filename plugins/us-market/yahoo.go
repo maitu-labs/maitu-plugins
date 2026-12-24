@@ -201,6 +201,17 @@ type yahooFlight struct {
 	err  error
 }
 
+// yahooQuoteInHand 判断这只的报价是不是 maxAge 内取过或正在取：是的话 yahooQuote 不会另发请求。
+func (s *service) yahooQuoteInHand(sym string, maxAge time.Duration) bool {
+	s.yahooMu.Lock()
+	defer s.yahooMu.Unlock()
+	if _, ok := s.yahooFlights[sym]; ok {
+		return true
+	}
+	e, ok := s.yahooCache[sym]
+	return ok && s.f.now().Sub(e.at) < maxAge
+}
+
 // yahooQuote 取一只的报价，同时返回当天的 1 分钟线；maxAge 内取过的直接用缓存。
 func (s *service) yahooQuote(ctx context.Context, sym string, maxAge time.Duration) (quote, []ohlcv, error) {
 	now := s.f.now()

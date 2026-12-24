@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/maitu-labs/maitu-plugins/sdk/go/mtplugin"
@@ -77,7 +79,7 @@ func (s *service) daily(ctx context.Context, req dailyParams) (dailyResult, erro
 			s.p.Logf("腾讯日线失败，改用东财：%v", e2)
 			var e3 error
 			if bars, e3 = s.emDaily(ctx, sym, req.From, req.To); e3 != nil {
-				return dailyResult{}, asRPCError("美股日线", fmt.Errorf("Yahoo：%w；腾讯：%v；东财：%v", err, e2, e3))
+				return dailyResult{}, barsError("美股日线", err, backupErr{"腾讯", e2}, backupErr{"东财", e3})
 			}
 		}
 	} else if err != nil {
@@ -149,6 +151,36 @@ func (s *service) yahooDaily(ctx context.Context, sym, from, to, adjust string) 
 	return out, nil
 }
 
+type backupErr struct {
+	name string
+	err  error
+}
+
+// barsError 是 K 线几个源都没取到时的错误。Yahoo 只是额度用完时报普通错误（几秒后就有，见 errLimited），
+// 备用源真的出错也写进说明；其余情况报“上游不可用”，不带上 Yahoo 的错误类型——
+// 按 429 报成限流的话，宿主会把整个插件冷却几分钟，连报价一起停。
+func barsError(what string, yahoo error, backups ...backupErr) error {
+	var all, failed []string
+	for _, b := range backups {
+		if b.err == nil {
+			continue
+		}
+		msg := b.name + "：" + b.err.Error()
+		all = append(all, msg)
+		if !errors.Is(b.err, errSkipped) {
+			failed = append(failed, msg)
+		}
+	}
+	if errors.Is(yahoo, errLimited) {
+		msg := what + "：短时间内请求太多，正在等 Yahoo 的额度，几秒后再试"
+		if len(failed) > 0 {
+			msg += "（备用源也没取到，" + strings.Join(failed, "；") + "）"
+		}
+		return mtplugin.NewError(mtplugin.CodeServerError, msg, nil)
+	}
+	return asRPCError(what, fmt.Errorf("Yahoo：%v；%s", yahoo, strings.Join(all, "；")))
+}
+
 type intradayParams struct {
 	Market string `json:"market"`
 	Symbol string `json:"symbol"`
@@ -205,7 +237,7 @@ func (s *service) intraday(ctx context.Context, req intradayParams) (intradayRes
 			s.p.Logf("Yahoo 分钟线失败，改用东财：%v", err)
 			var e2 error
 			if bars, e2 = s.emIntraday(ctx, sym, mins, from, to); e2 != nil {
-				return intradayResult{}, asRPCError("美股分钟线", fmt.Errorf("Yahoo：%w；东财：%v", err, e2))
+				return intradayResult{}, barsError("美股分钟线", err, backupErr{"东财", e2})
 			}
 		}
 	}
@@ -237,9 +269,16 @@ func (s *service) yahooIntraday(ctx context.Context, sym, period string, from, t
 }
 
 // sessionMinutes 用报价那次请求带回的当天 1 分钟线回答“当天分时”：看盘页的报价和分时几乎同时来，合起来只打一次 Yahoo。
-// 只有请求的区间全在报价那一天之内才行；取不到、对不上时 ok 为 false，照旧单独请求。
+// 只在请求的是最近一场时合用，更早的日子直接按区间取。最近一场就是美东今天时，没有报价也由这里先取；
+// 盘前、周末、节假日则只用刚取过或正在取的报价，不为分时另取——单看分时在任何时候都只打一次。
+// 取不到、日期对不上时 ok 为 false，照旧单独请求。
 func (s *service) sessionMinutes(ctx context.Context, sym, period string, from, to time.Time) ([]intradayBar, bool) {
-	if period != "1m" || nyDate(from) != nyDate(to) {
+	now := s.f.now()
+	latest := latestSessionDate(now)
+	if period != "1m" || nyDate(from) != latest || nyDate(to) != latest {
+		return nil, false
+	}
+	if latest != nyDate(now) && !s.yahooQuoteInHand(sym, yahooQuoteTTL) {
 		return nil, false
 	}
 	_, src, err := s.yahooQuote(ctx, sym, yahooQuoteTTL)

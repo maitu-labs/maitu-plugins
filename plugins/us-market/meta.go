@@ -96,6 +96,22 @@ func sessionAt(t time.Time) string {
 	return sessClosed
 }
 
+// latestSessionDate 返回最近一个已经开盘的常规时段的美东日期（当天 09:30 之前算上一场）；找不到时为空。
+func latestSessionDate(now time.Time) string {
+	ny := now.In(nyLoc)
+	d := time.Date(ny.Year(), ny.Month(), ny.Day(), 0, 0, 0, 0, time.UTC)
+	if ny.Hour()*60+ny.Minute() < 9*60+30 {
+		d = d.AddDate(0, 0, -1)
+	}
+	for range 10 {
+		if nyseDay(d).Open {
+			return d.Format(time.DateOnly)
+		}
+		d = d.AddDate(0, 0, -1)
+	}
+	return ""
+}
+
 // nyDate 返回某一时刻的美东当地日期。
 func nyDate(t time.Time) string { return t.In(nyLoc).Format(time.DateOnly) }
 
