@@ -211,7 +211,7 @@ func trimURLError(err error) error {
 	return err
 }
 
-// asRPCError 把上游错误转成协议错误码：限流 → -32029，其余 → -32003。
+// asRPCError 把上游错误转成协议错误码：上游限流 → -32029，只是本地额度用完 → -32000（见 errLimited），其余 → -32003。
 func asRPCError(what string, err error) error {
 	if err == nil {
 		return nil
