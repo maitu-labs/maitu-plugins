@@ -1,7 +1,8 @@
 // Package mtplugin 是 market-thermometer 外部插件的 Go SDK（零第三方依赖）。
 //
 // 插件是独立的可执行文件，宿主通过标准输入输出上按行分隔的 JSON-RPC 2.0 与它通信：
-//   - 宿主每次只发一个请求，等响应回来再发下一个；
+//   - 宿主每次只发一个请求，等响应回来再发下一个；清单写了 maxConcurrency（大于 1）时，新版宿主会同时发多个，
+//     SDK 把每个请求放进单独的协程处理，处理函数要能并行执行；
 //   - 第一条请求是 initialize（下发协议版本与配置），最后一条是 shutdown；
 //   - 标准输出只能写协议响应，日志一律写标准错误（SDK 会把 os.Stdout 重定向到 stderr，
 //     误用 fmt.Println 也不会破坏协议）。
@@ -62,6 +63,8 @@ type Plugin struct {
 	// Capabilities、Markets 在协议 v2 的 initialize 结果里回报给宿主。
 	Capabilities []string
 	Markets      []string
+	// MaxConcurrency 是同时处理的请求数上限，与清单的 maxConcurrency 一致；不大于 1 时一次处理一个。
+	MaxConcurrency int
 
 	// OnInit 在每次 initialize 时调用（插件进程重启或配置变更后宿主都会重新 initialize）。
 	// 返回错误时 initialize 失败，宿主会结束进程。
@@ -107,6 +110,7 @@ type Manifest struct {
 	Provides        []string `json:"provides,omitempty"`
 	Markets         []string `json:"markets,omitempty"`
 	Capabilities    []string `json:"capabilities,omitempty"`
+	MaxConcurrency  int      `json:"maxConcurrency,omitempty"`
 }
 
 // FromManifest 按 plugin.json 内容创建插件，名称、版本、能力与市场都以清单为准，
@@ -124,6 +128,7 @@ func FromManifest(raw []byte) (*Plugin, Manifest, error) {
 	p.MaxProtocol = max(m.ProtocolVersion, 1)
 	p.Capabilities = slices.Clone(m.Capabilities)
 	p.Markets = slices.Clone(m.Markets)
+	p.MaxConcurrency = m.MaxConcurrency
 	return p, m, nil
 }
 
@@ -214,20 +219,46 @@ func (p *Plugin) ServeIO(ctx context.Context, r io.Reader, w io.Writer) error {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), MaxLine+1)
 	bw := bufio.NewWriter(w)
+	var writeMu sync.Mutex // 并行处理时，每条响应整行写出，不交错
 	write := func(resp response) error {
 		resp.JSONRPC = "2.0"
 		b, err := json.Marshal(resp)
 		if err != nil {
 			b, _ = json.Marshal(response{JSONRPC: "2.0", ID: resp.ID, Error: &Error{Code: CodeInternal, Message: "结果无法序列化：" + err.Error()}})
 		}
+		writeMu.Lock()
+		defer writeMu.Unlock()
 		if _, err := bw.Write(append(b, '\n')); err != nil {
 			return err
 		}
 		return bw.Flush()
 	}
+	handle := func(req request) error {
+		result, rerr := p.dispatch(ctx, req.Method, req.Params)
+		resp := response{ID: req.ID}
+		if rerr != nil {
+			resp.Error = toError(rerr)
+		} else {
+			if result == nil {
+				result = struct{}{}
+			}
+			resp.Result = result
+		}
+		return write(resp)
+	}
+	var (
+		running  sync.WaitGroup
+		slots    = make(chan struct{}, max(p.MaxConcurrency, 1))
+		writeErr = make(chan error, 1) // 并行处理时第一个写失败：宿主已经不在了，循环退出
+	)
 	for sc.Scan() {
 		if ctx.Err() != nil {
 			return nil
+		}
+		select {
+		case err := <-writeErr:
+			return err
+		default:
 		}
 		line := sc.Bytes()
 		if len(trimSpace(line)) == 0 {
@@ -249,17 +280,21 @@ func (p *Plugin) ServeIO(ctx context.Context, r io.Reader, w io.Writer) error {
 			}
 			continue
 		}
-		result, rerr := p.dispatch(ctx, req.Method, req.Params)
-		resp := response{ID: req.ID}
-		if rerr != nil {
-			resp.Error = toError(rerr)
-		} else {
-			if result == nil {
-				result = struct{}{}
-			}
-			resp.Result = result
+		// initialize 与 shutdown 不与别的请求并行：前者答完宿主才会发别的，后者答完就退出。
+		if p.MaxConcurrency > 1 && req.Method != "initialize" && req.Method != "shutdown" {
+			slots <- struct{}{}
+			running.Go(func() {
+				defer func() { <-slots }()
+				if err := handle(req); err != nil {
+					select {
+					case writeErr <- err:
+					default:
+					}
+				}
+			})
+			continue
 		}
-		if err := write(resp); err != nil {
+		if err := handle(req); err != nil {
 			return err
 		}
 		if req.Method == "shutdown" {
@@ -269,7 +304,13 @@ func (p *Plugin) ServeIO(ctx context.Context, r io.Reader, w io.Writer) error {
 	if err := sc.Err(); err != nil {
 		return fmt.Errorf("读取宿主请求失败：%w", err)
 	}
-	return nil
+	running.Wait()
+	select {
+	case err := <-writeErr:
+		return err
+	default:
+		return nil
+	}
 }
 
 func (p *Plugin) dispatch(ctx context.Context, method string, params json.RawMessage) (result any, err error) {

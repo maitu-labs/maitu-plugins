@@ -203,6 +203,7 @@ func (n *names) get(sym string) (cn, en string) {
 
 // directory 是缓存的官方目录（含主要指数）。
 type directory struct {
+	loading sync.Mutex // 同时来的请求只下载一次目录
 	mu      sync.Mutex
 	entries []dirEntry
 	bySym   map[string]int
@@ -220,6 +221,8 @@ func indexEntries() []dirEntry {
 
 // loadDirectory 返回目录（过期才重新拉取；拉取失败时继续用旧的）。
 func (s *service) loadDirectory(ctx context.Context) ([]dirEntry, error) {
+	s.dir.loading.Lock()
+	defer s.dir.loading.Unlock()
 	s.dir.mu.Lock()
 	fresh := s.dir.entries != nil && s.f.now().Sub(s.dir.loaded) < dirTTL
 	entries := s.dir.entries

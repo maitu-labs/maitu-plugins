@@ -738,6 +738,7 @@ func TestResearchContract(t *testing.T) {
 		{"health.check", `{}`, ""},
 		{"shutdown", `null`, ""},
 	}
+	s.p.MaxConcurrency = 1 // 请求一次全喂进去、按顺序核对响应；并行见 concurrent_test.go
 	run := func() []rpcResp {
 		var in strings.Builder
 		for i, c := range calls {
