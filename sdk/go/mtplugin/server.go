@@ -304,6 +304,8 @@ func (p *Plugin) ServeIO(ctx context.Context, r io.Reader, w io.Writer) error {
 	if err := sc.Err(); err != nil {
 		return fmt.Errorf("读取宿主请求失败：%w", err)
 	}
+	// 标准输入关了，说明宿主已经不在：先取消还在跑的请求再等它们收尾，不让进程为没人要的结果多留几十秒
+	cancel()
 	running.Wait()
 	select {
 	case err := <-writeErr:

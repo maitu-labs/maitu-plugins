@@ -103,6 +103,36 @@ func TestShutdownDoesNotWaitForRunning(t *testing.T) {
 	}
 }
 
+// 标准输入关了（宿主已经不在）：还在等上游的请求马上收到取消，进程不为它们多留。
+func TestEOFCancelsRunning(t *testing.T) {
+	p := New("demo", "0.1.0")
+	p.MaxConcurrency = 4
+	started := make(chan struct{})
+	Handle(p, "wait", func(ctx context.Context, _ struct{}) (struct{}, error) {
+		close(started)
+		select {
+		case <-ctx.Done():
+			return struct{}{}, ctx.Err()
+		case <-time.After(10 * time.Second):
+			return struct{}{}, nil
+		}
+	})
+	h := startPipe(t, p)
+	h.send(1, "wait")
+	<-started
+	start := time.Now()
+	_ = h.in.Close()
+	if id := h.next(); id != 1 {
+		t.Fatalf("取消后也应答完：%d", id)
+	}
+	if err := <-h.end; err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("应马上取消，等了 %v", d)
+	}
+}
+
 // 没有声明 maxConcurrency：一次处理一个，按顺序答。
 func TestSerialByDefault(t *testing.T) {
 	p, release := blockingPlugin(0)

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/maitu-labs/maitu-plugins/sdk/go/mtplugin"
 )
@@ -61,4 +62,61 @@ func TestMethodsRunConcurrently(t *testing.T) {
 		}
 	}
 	wg.Wait()
+}
+
+// 目录、搜索和四个研究类方法一起跑，后台取数队列同时在写缓存：不能有数据竞争，目录与资讯、财务各只取一次。
+func TestResearchAndDirectoryRunConcurrently(t *testing.T) {
+	rf, f, s, _ := researchService(t, researchNow, options{})
+	nl, ol := fakeDirectory(1500)
+	f.nasdaq = map[string]string{"nasdaqlisted.txt": nl, "otherlisted.txt": ol}
+	ctx := context.Background()
+	batch := batchParams{Market: "US", Symbols: []string{"AAPL", "BABA", "ACU"}}
+	calls := []func() (any, error){
+		func() (any, error) { return s.list(ctx, listParams{Market: "US"}) },
+		func() (any, error) { return s.search(ctx, searchParams{Market: "US", Q: "AAPL", Limit: 5}) },
+		func() (any, error) { return s.search(ctx, searchParams{Market: "US", Q: "苹果", Limit: 5}) },
+		func() (any, error) { return s.eventsUpcoming(ctx, batch) },
+		func() (any, error) { return s.estimatesSnapshot(ctx, batch) },
+		func() (any, error) { return s.newsList(ctx, newsParams{Market: "US", Symbol: "AAPL"}) },
+		func() (any, error) { return s.financialsQuarterly(ctx, finParams{Market: "US", Symbol: "AAPL"}) },
+		func() (any, error) {
+			return s.quotes(ctx, quotesParams{Market: "US", Symbols: []string{"AAPL", "BABA"}})
+		},
+		func() (any, error) { return health(s), nil },
+	}
+	stop, drained := make(chan struct{}), make(chan struct{})
+	go func() { // 正式运行时的后台队列也只有一个协程
+		defer close(drained)
+		for {
+			s.drainSummary(ctx)
+			select {
+			case <-stop:
+				return
+			case <-time.After(time.Millisecond):
+			}
+		}
+	}()
+	var wg sync.WaitGroup
+	for range 8 {
+		for i, call := range calls {
+			wg.Go(func() {
+				r, err := call()
+				if err != nil {
+					t.Errorf("第 %d 个方法：%v", i, err)
+				}
+				if _, err := json.Marshal(r); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	}
+	wg.Wait()
+	close(stop)
+	<-drained
+	if n := f.hitsOf("nasdaq"); n != 2 { // 两个目录文件各一次
+		t.Errorf("目录应只下载一次：%d", n)
+	}
+	if a, b := rf.hitsOf("news"), rf.hitsOf("em"); a != 1 || b != 1 {
+		t.Errorf("同一只的资讯、财务应只取一次：%d %d", a, b)
+	}
 }
