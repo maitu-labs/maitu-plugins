@@ -67,6 +67,7 @@ func (l *Limiter) cancel() {
 }
 
 // Wait 阻塞直到拿到令牌或 ctx 结束。ctx 结束时归还令牌并返回 ctx.Err()。
+// 算出来在 ctx 的期限之前等不到令牌时立即返回 context.DeadlineExceeded，不白等：调用方可以马上换备用源。
 func (l *Limiter) Wait(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -74,6 +75,10 @@ func (l *Limiter) Wait(ctx context.Context) error {
 	d := l.reserve()
 	if d <= 0 {
 		return nil
+	}
+	if until, ok := ctx.Deadline(); ok && time.Until(until) < d {
+		l.cancel()
+		return context.DeadlineExceeded
 	}
 	t := time.NewTimer(d)
 	defer t.Stop()

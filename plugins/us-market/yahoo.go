@@ -193,6 +193,14 @@ type yahooCacheEntry struct {
 	bars []ohlcv
 }
 
+// yahooFlight 是正在进行的一次报价请求：看盘页的报价和 1 分钟线几乎同时来，合用一次上游请求。
+type yahooFlight struct {
+	done chan struct{}
+	q    quote
+	bars []ohlcv
+	err  error
+}
+
 // yahooQuote 取一只的报价，同时返回当天的 1 分钟线；maxAge 内取过的直接用缓存。
 func (s *service) yahooQuote(ctx context.Context, sym string, maxAge time.Duration) (quote, []ohlcv, error) {
 	now := s.f.now()
@@ -201,18 +209,32 @@ func (s *service) yahooQuote(ctx context.Context, sym string, maxAge time.Durati
 		s.yahooMu.Unlock()
 		return e.q, e.bars, nil
 	}
-	s.yahooMu.Unlock()
-	q, bars, err := s.fetchYahooQuote(ctx, sym)
-	if err != nil {
-		return q, bars, err
+	if fl, ok := s.yahooFlights[sym]; ok {
+		s.yahooMu.Unlock()
+		select {
+		case <-fl.done:
+			return fl.q, fl.bars, fl.err
+		case <-ctx.Done():
+			return quote{}, nil, ctx.Err()
+		}
 	}
-	s.yahooMu.Lock()
-	if len(s.yahooCache) > 200 {
-		clear(s.yahooCache)
-	}
-	s.yahooCache[sym] = yahooCacheEntry{at: now, q: q, bars: bars}
+	fl := &yahooFlight{done: make(chan struct{}), err: errInternal} // 取数 panic 时等的人拿到 errInternal，不会一直等
+	s.yahooFlights[sym] = fl
 	s.yahooMu.Unlock()
-	return q, bars, nil
+	defer func() {
+		s.yahooMu.Lock()
+		delete(s.yahooFlights, sym)
+		if fl.err == nil {
+			if len(s.yahooCache) > 200 {
+				clear(s.yahooCache)
+			}
+			s.yahooCache[sym] = yahooCacheEntry{at: now, q: fl.q, bars: fl.bars}
+		}
+		s.yahooMu.Unlock()
+		close(fl.done)
+	}()
+	fl.q, fl.bars, fl.err = s.fetchYahooQuote(ctx, sym)
+	return fl.q, fl.bars, fl.err
 }
 
 func (s *service) fetchYahooQuote(ctx context.Context, sym string) (quote, []ohlcv, error) {

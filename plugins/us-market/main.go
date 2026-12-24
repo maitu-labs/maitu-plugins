@@ -63,12 +63,15 @@ type service struct {
 	smartMu    sync.Mutex
 	smartCache map[string]smartCacheEntry
 
-	yahooMu    sync.Mutex
-	yahooCache map[string]yahooCacheEntry
+	yahooMu      sync.Mutex
+	yahooCache   map[string]yahooCacheEntry
+	yahooFlights map[string]*yahooFlight
+	yahooEvents  map[string]yahooEventsEntry // 日线请求顺带的拆股分红（bars.go）
 
 	mon        monitor
 	sim        *simulator
 	checkEvery time.Duration
+	syncCheck  bool
 
 	cfgMu    sync.Mutex
 	provider string
@@ -82,6 +85,7 @@ type options struct {
 	lag        map[string]time.Duration // 源名 → 模拟落后多久
 	checkEvery time.Duration
 	noLimit    bool // 测试用：不限速
+	syncCheck  bool // 测试用：三方比对在报价请求里做完，不放后台
 
 	summaryPace time.Duration // 后台取 quoteSummary 的间隔（默认 summaryPaceDefault）
 	manualQueue bool          // 测试用：不起后台协程，由测试调用 drainSummary 逐只处理
@@ -117,8 +121,8 @@ func newService(p *mtplugin.Plugin, b bases, opt options) *service {
 		emHis:      mk("eastmoney-his", "push2his.eastmoney.com", b.EMHis, "https://quote.eastmoney.com/", 2, 1, 1, 10*time.Minute),
 		nasdaq:     mk("nasdaq", "www.nasdaqtrader.com", b.Nasdaq, "", 4, 2, 2, 10*time.Minute),
 		smartCache: map[string]smartCacheEntry{},
-		yahooCache: map[string]yahooCacheEntry{},
-		checkEvery: opt.checkEvery,
+		yahooCache: map[string]yahooCacheEntry{}, yahooFlights: map[string]*yahooFlight{}, yahooEvents: map[string]yahooEventsEntry{},
+		checkEvery: opt.checkEvery, syncCheck: opt.syncCheck,
 
 		// 0.2：后台队列按 summaryPace 一只一只取，令牌桶只是兜底。crumb 重取一次仍失效、403、429 立即熔断 10 分钟。
 		ySum:   mk("yahoo-summary", "query2.finance.yahoo.com", b.YahooSummary, "", 8, 2, 3, 10*time.Minute),

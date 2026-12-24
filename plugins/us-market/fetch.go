@@ -23,13 +23,17 @@ const (
 	limiterWait = 3 * time.Second
 	// patientWait 是 K 线、清单这类不赶时间的请求等令牌的上限（宿主单次调用 60 秒超时）。
 	patientWait = 25 * time.Second
+	// intradayWait 是分钟 K 等令牌的上限：宿主只等 20 秒，等不到要留时间换备用源。
+	intradayWait = 12 * time.Second
 )
 
 type patienceKey struct{}
 
 // patient 标记这次调用不赶时间：限速时多等一会儿，而不是马上换备用源。
-func patient(ctx context.Context) context.Context {
-	return context.WithValue(ctx, patienceKey{}, patientWait)
+func patient(ctx context.Context) context.Context { return patientFor(ctx, patientWait) }
+
+func patientFor(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, patienceKey{}, d)
 }
 
 // upstream 是一个上游接口：独立限速、连续失败熔断、统计计入 health.check（按真实主机名）。

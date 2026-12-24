@@ -92,7 +92,11 @@ func (s *service) quotes(ctx context.Context, req quotesParams) (quotesResult, e
 	now := s.f.now()
 	sess := sessionAt(now)
 	if sess == sessRegular {
-		s.maybeCheck(ctx)
+		if s.syncCheck {
+			s.maybeCheck(ctx)
+		} else {
+			s.checkInBackground()
+		}
 	}
 
 	order := []string{srcTencent, srcEastmoney, srcYahoo}
@@ -254,6 +258,23 @@ func (m *monitor) delayedSources() []string {
 		}
 	}
 	return out
+}
+
+// checkInBackground 在后台做三方比对：它要等三个源都答完，放在报价请求里会让那一次报价慢上几秒。
+func (s *service) checkInBackground() {
+	go func() {
+		defer func() {
+			if v := recover(); v != nil { // 解析的是上游返回，出错不能带走整个插件进程
+				s.p.Logf("三方比对时 panic：%s", truncate(fmt.Sprint(v), 200))
+				s.mon.mu.Lock()
+				s.mon.running = false
+				s.mon.mu.Unlock()
+			}
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), quoteBudget)
+		defer cancel()
+		s.maybeCheck(ctx)
+	}()
 }
 
 // maybeCheck 到时间就做一次三方比对（同一时刻只跑一个）。
