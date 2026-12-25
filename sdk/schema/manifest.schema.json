@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/maitu-labs/maitu/main/docs/plugin-protocol/schema/manifest.schema.json",
   "title": "plugin.json 插件清单",
-  "description": "v1 字段全部保留；protocolVersion、minHostVersion、provides、markets、maxBatch 为 v2 新增，均可省略，省略时按 v1 处理。builtin 由宿主设置，插件不要写。",
+  "description": "v1 字段全部保留；protocolVersion、minHostVersion、provides、markets、maxBatch、maxConcurrency 为 v2 新增，均可省略，省略时按 v1 处理。builtin 由宿主设置，插件不要写。",
   "type": "object",
   "properties": {
     "name": {
@@ -205,6 +205,12 @@
       "minimum": 0,
       "maximum": 1000,
       "description": "quotes.snapshot / fundamentals.snapshot 单次最多代码数，缺省 50"
+    },
+    "maxConcurrency": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 16,
+      "description": "一个插件进程能同时处理几个请求，缺省 1（一次一个）；仅 v2。大于 1 时宿主不等上一个响应就发下一个请求，响应可以乱序，按 id 对应"
     }
   },
   "required": [
