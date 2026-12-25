@@ -7,12 +7,15 @@ package main
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/maitu-labs/maitu-plugins/sdk/go/mtplugin"
@@ -73,8 +76,9 @@ type service struct {
 	checkEvery time.Duration
 	syncCheck  bool
 
-	cfgMu    sync.Mutex
-	provider string
+	cfgMu         sync.Mutex
+	provider      string
+	overseasProxy atomic.Pointer[url.URL]
 }
 
 // options 是测试与手工联调用的参数（正式运行时为零值）。
@@ -93,6 +97,7 @@ type options struct {
 }
 
 func newService(p *mtplugin.Plugin, b bases, opt options) *service {
+	useHostProxy := opt.client == nil
 	if opt.client == nil {
 		opt.client = &http.Client{Timeout: requestTimeout}
 	}
@@ -131,6 +136,17 @@ func newService(p *mtplugin.Plugin, b bases, opt options) *service {
 		emData: mk("eastmoney-f10", "datacenter.eastmoney.com", b.EMData, "https://emweb.securities.eastmoney.com/", 6, 2, 3, 10*time.Minute),
 		qtAux:  mk("tencent-venue", "qt.gtimg.cn", b.TencentQt, "https://gu.qq.com/", 4, 2, 3, 5*time.Minute),
 	}
+	if useHostProxy {
+		tr := http.DefaultTransport.(*http.Transport).Clone()
+		tr.Proxy = func(req *http.Request) (*url.URL, error) {
+			switch strings.ToLower(req.URL.Hostname()) {
+			case "query1.finance.yahoo.com", "query2.finance.yahoo.com", "fc.yahoo.com", "www.nasdaqtrader.com":
+				return s.overseasProxy.Load(), nil
+			}
+			return nil, nil
+		}
+		opt.client.Transport = tr
+	}
 	s.research.init(opt, opt.client)
 	s.research.news.logf, s.research.fin.logf = p.Logf, p.Logf
 	if len(opt.lag) > 0 {
@@ -142,6 +158,15 @@ func newService(p *mtplugin.Plugin, b bases, opt options) *service {
 func (s *service) register() {
 	p := s.p
 	p.OnInit = func(_ context.Context, in mtplugin.Init) error {
+		var proxy *url.URL
+		if raw := strings.TrimSpace(in.Config["_http_proxy"]); raw != "" {
+			u, err := url.Parse(raw)
+			if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "socks5" && u.Scheme != "socks5h") {
+				return errors.New("海外代理地址无效，请在宿主网络设置中修正")
+			}
+			proxy = u
+		}
+		s.overseasProxy.Store(proxy)
 		provider := strings.TrimSpace(in.Config["provider"])
 		s.cfgMu.Lock()
 		s.provider = provider
