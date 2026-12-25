@@ -1,5 +1,7 @@
 # ths-finance：同花顺金融数据插件
 
+同花顺数据请求和日线缓存下载始终直连，不使用海外代理或系统代理。
+
 把[同花顺金融数据 API](https://github.com/Hithink-Tech-Org/Financial-API) 接进 market-thermometer。插件用协议 v2，同时承担两个角色：
 
 - `dataset_source`：涨停池、跌停池、炸板池、连板天梯、涨停统计、异动原因、同花顺板块与成分、财报、财务指标；
@@ -16,7 +18,7 @@
 | `bars_cache` | 日线缓存开关，留空为开启。开启后，主程序第一次请求日线时开始下载 |
 | `cache_dir` | 缓存目录，留空时用 `data/plugin-cache/ths-finance/`（见下文“缓存目录”） |
 
-宿主下发的 `_http_proxy`（主程序的代理设置）会被采用。请求头用通用浏览器 UA，不带主人的任何个人信息。
+请求头用通用浏览器 UA，不带主人的任何个人信息。
 
 ## 状态与错误码
 

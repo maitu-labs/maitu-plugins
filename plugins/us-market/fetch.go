@@ -145,6 +145,9 @@ func (f *fetcher) fetchRaw(ctx context.Context, client *http.Client, u *upstream
 	start := f.now()
 	resp, err := client.Do(req)
 	elapsed := f.now().Sub(start)
+	if errors.Is(err, errInvalidProxy) {
+		return 0, nil, errInvalidProxy // 本地配置错误不计入上游熔断。
+	}
 	if err != nil {
 		f.health.Record(u.host, 0, elapsed, err)
 		f.fail(u, 0)
