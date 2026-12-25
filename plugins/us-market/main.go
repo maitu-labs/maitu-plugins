@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/maitu-labs/maitu-plugins/sdk/go/mtplugin"
@@ -78,7 +77,8 @@ type service struct {
 
 	cfgMu         sync.Mutex
 	provider      string
-	overseasProxy atomic.Pointer[url.URL]
+	overseasProxy *url.URL
+	proxyErr      error
 }
 
 // options 是测试与手工联调用的参数（正式运行时为零值）。
@@ -141,7 +141,9 @@ func newService(p *mtplugin.Plugin, b bases, opt options) *service {
 		tr.Proxy = func(req *http.Request) (*url.URL, error) {
 			switch strings.ToLower(req.URL.Hostname()) {
 			case "query1.finance.yahoo.com", "query2.finance.yahoo.com", "fc.yahoo.com", "www.nasdaqtrader.com":
-				return s.overseasProxy.Load(), nil
+				s.cfgMu.Lock()
+				defer s.cfgMu.Unlock()
+				return s.overseasProxy, s.proxyErr
 			}
 			return nil, nil
 		}
@@ -155,21 +157,34 @@ func newService(p *mtplugin.Plugin, b bases, opt options) *service {
 	return s
 }
 
+var errInvalidProxy = errors.New("海外代理地址无效，Yahoo 和 Nasdaq 暂不可用，请在主程序网络设置中修正")
+
+func parseOverseasProxy(raw string) (*url.URL, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || strings.HasSuffix(u.Host, ":") ||
+		(u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "socks5" && u.Scheme != "socks5h") {
+		return nil, errInvalidProxy
+	}
+	if port := u.Port(); port != "" {
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return nil, errInvalidProxy
+		}
+	}
+	return u, nil
+}
+
 func (s *service) register() {
 	p := s.p
 	p.OnInit = func(_ context.Context, in mtplugin.Init) error {
-		var proxy *url.URL
-		if raw := strings.TrimSpace(in.Config["_http_proxy"]); raw != "" {
-			u, err := url.Parse(raw)
-			if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "socks5" && u.Scheme != "socks5h") {
-				return errors.New("海外代理地址无效，请在宿主网络设置中修正")
-			}
-			proxy = u
-		}
-		s.overseasProxy.Store(proxy)
+		proxy, proxyErr := parseOverseasProxy(in.Config["_http_proxy"])
 		provider := strings.TrimSpace(in.Config["provider"])
 		s.cfgMu.Lock()
 		s.provider = provider
+		s.overseasProxy, s.proxyErr = proxy, proxyErr
 		s.cfgMu.Unlock()
 		if provider != "" {
 			p.Logf("付费源 %q 还没有接入，继续使用免费源", truncate(provider, 40))
@@ -235,6 +250,10 @@ func (s *service) status() mtplugin.StatusReport {
 		msgs = append(msgs, msg)
 	}
 	s.cfgMu.Lock()
+	if s.proxyErr != nil {
+		st.Status = mtplugin.StatusDegraded
+		msgs = append(msgs, s.proxyErr.Error())
+	}
 	if s.provider != "" {
 		msgs = append(msgs, "填写的付费源还没有接入，正在使用免费源")
 	}
