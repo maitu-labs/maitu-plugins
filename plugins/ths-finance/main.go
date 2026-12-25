@@ -11,7 +11,6 @@ import (
 	_ "embed"
 	"log"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -119,11 +118,8 @@ func (s *service) configure(cfg map[string]string) {
 	if transport == nil {
 		t := http.DefaultTransport.(*http.Transport).Clone()
 		t.ResponseHeaderTimeout = 60 * time.Second
-		if p := strings.TrimSpace(cfg["_http_proxy"]); p != "" {
-			if u, err := url.Parse(p); err == nil && u.Host != "" {
-				t.Proxy = http.ProxyURL(u)
-			}
-		}
+		// 数据与缓存下载均为境内请求，不继承宿主或环境变量的海外代理。
+		t.Proxy = nil
 		transport = t
 	}
 	c := newClient(s.opts.baseURL, key, rate, transport, s.plugin.Health, s.auth, s.pause)
