@@ -210,7 +210,7 @@ func (s *service) register() {
 	mtplugin.Handle(p, "bars.intraday", budget(callBudget, s.intraday))
 	mtplugin.Handle(p, "corporate.actions", budget(callBudget, s.actions))
 	mtplugin.Handle(p, "fundamentals.snapshot", budget(callBudget, s.fundamentals))
-	// 0.2：四个新方法一律先答缓存，单次调用不超过 3 秒，慢请求不挡报价（SDK 一次只处理一个请求）。
+	// 0.2：四个新方法一律先答缓存，单次调用不超过 3 秒，旧版主程序一次只发一个请求，慢请求不能挡报价。
 	mtplugin.Handle(p, "events.upcoming", s.eventsUpcoming)
 	mtplugin.Handle(p, "estimates.snapshot", s.estimatesSnapshot)
 	mtplugin.Handle(p, "news.list", s.newsList)

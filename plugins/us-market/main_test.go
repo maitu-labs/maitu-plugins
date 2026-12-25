@@ -80,6 +80,7 @@ func TestProtocolV2Contract(t *testing.T) {
 			}
 		}
 	}
+	p.MaxConcurrency = 1 // 请求一次全喂进去、按顺序核对响应；并行见 concurrent_test.go
 	var out bytes.Buffer
 	if err := p.ServeIO(context.Background(), strings.NewReader(in.String()), &out); err != nil {
 		t.Fatal(err)

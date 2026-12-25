@@ -15,7 +15,7 @@ import (
 
 // 0.2 新增的四个方法（events.upcoming、estimates.snapshot、news.list、financials.quarterly）共用的状态。
 //
-// 插件进程默认只有 1 个，SDK 一次只处理一个请求，慢请求会挡住 quotes.snapshot。所以这四个方法一律“先答缓存”：
+// 插件进程默认只有 1 个，旧版主程序一次只发一个请求，慢请求会挡住 quotes.snapshot。所以这四个方法一律“先答缓存”：
 //   - 批量的两个（财报日、一致预期）在请求里从不打上游：缓存没有的排进后台队列，按 summaryPace 一只一只取；
 //   - 单只的两个（资讯、季度财务）没缓存时在后台现取，最多等 fastWait（3 秒），等不到回 -32003，
 //     后台请求照常完成并写进缓存，下次调用直接答。
