@@ -232,16 +232,40 @@ func (s *service) intraday(ctx context.Context, req intradayParams) (intradayRes
 	yctx, stop := context.WithTimeout(ctx, limiterWait)
 	bars, err := s.yahooMinutes(yctx, sym, req.Period, now, from, to)
 	stop()
+	var backup error
 	if err != nil {
 		if ctx.Err() != nil {
 			return intradayResult{}, ctx.Err()
 		}
-		var backup error
 		bars, backup = s.emIntraday(ctx, sym, mins, from, to)
-		if backup != nil {
-			return intradayResult{}, s.minuteError(err, backup)
+	}
+	res = filterMinutes(req, bars)
+	if err == nil || (backup == nil && usableBackup(res.Bars, mins, now, to)) {
+		return res, nil
+	}
+	if limited := s.minuteRateLimit(); limited != nil {
+		return intradayResult{}, limited
+	}
+	// 等东财期间，共享报价可能已完成。只看一次，不再向 Yahoo 发请求。
+	if mins == 1 && nyDate(from) == nyDate(to) && nyDate(to) == latestSessionDate(now) {
+		s.yahooMu.Lock()
+		cached, hit := s.yahooCache[sym]
+		pending := s.yahooFlights[sym] != nil
+		s.yahooMu.Unlock()
+		if hit && s.f.now().Sub(cached.at) < yahooQuoteTTL {
+			if recent := filterMinutes(req, regularBars(cached.bars)); len(recent.Bars) > 0 {
+				return recent, nil
+			}
+		}
+		if pending {
+			return intradayResult{}, mtplugin.NewError(mtplugin.CodeServerError, "美股分钟线：正在等 Yahoo 报价", map[string]int{"retryAfterSec": 3})
 		}
 	}
+	return intradayResult{}, minuteError(err, backup)
+}
+
+func filterMinutes(req intradayParams, bars []intradayBar) intradayResult {
+	res := intradayResult{Bars: []intradayBar{}}
 	by := map[int64]intradayBar{}
 	for _, b := range bars {
 		if b.T < req.From || b.T > req.To || !(b.O > 0 && b.H > 0 && b.L > 0 && b.C > 0) || b.V < 0 {
@@ -258,10 +282,7 @@ func (s *service) intraday(ctx context.Context, req intradayParams) (intradayRes
 	if len(res.Bars) > maxIntradayBars {
 		res.Bars = res.Bars[len(res.Bars)-maxIntradayBars:]
 	}
-	if err != nil && !usableBackup(res.Bars, mins, now, to) {
-		return intradayResult{}, s.minuteError(err, nil)
-	}
-	return res, nil
+	return res
 }
 
 func (s *service) yahooIntraday(ctx context.Context, sym, period string, from, to time.Time) ([]intradayBar, error) {

@@ -102,6 +102,10 @@ func TestIntradayBudgetKeepsSharedQuote(t *testing.T) {
 	close(release)
 	_, bars, qerr := s.yahooQuote(t.Context(), "AAPL", yahooQuoteTTL)
 	t.Logf("启用备用源 %v，返回重试时间 %v", fallback, d)
+	var rpc *mtplugin.Error
+	if !errors.As(err, &rpc) || rpc.Code != mtplugin.CodeServerError || rpc.Data == nil || string(mustJSON(t, rpc.Data)) != `{"retryAfterSec":3}` {
+		t.Errorf("Yahoo 仍在途时应提示 3 秒后重试：%v", err)
+	}
 	if !isCode(err, mtplugin.CodeServerError) || fallback < 2900*time.Millisecond || d > 5500*time.Millisecond {
 		t.Fatalf("预算不对：%v %v %v", fallback, d, err)
 	}
@@ -240,5 +244,45 @@ func TestMinuteRateLimitBeforeQueue(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestMinuteRechecksLateYahoo(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+	}{{"备用源失败", 503}, {"备用源空包", 200}, {"备用源限流", 429}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, s, _ := testService(t, regularNow, nil)
+			s.venues.learn("AAPL", venueNasdaq)
+			f.yahoo = func(w http.ResponseWriter, sym string, _ url.Values) {
+				time.Sleep(3600 * time.Millisecond)
+				f.yahooQuote(w, sym)
+			}
+			f.emh = `{"data":{"klines":[]}}`
+			if tc.status != 200 {
+				f.set("emh", tc.status)
+			}
+			transport := s.f.client.Transport
+			s.f.client.Transport = minuteTransport(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path == "/api/qt/stock/kline/get" {
+					time.Sleep(time.Second)
+				}
+				return transport.RoundTrip(r)
+			})
+			start := time.Now()
+			res, err := s.intraday(t.Context(), currentMinutes())
+			t.Logf("用时 %v，分钟线 %d 根", time.Since(start), len(res.Bars))
+			if f.hitsOf("yahoo") != 1 || f.hitsOf("emh") != 1 {
+				t.Fatal("复查只读缓存，不能再次请求")
+			}
+			if tc.status == 429 {
+				if !isCode(err, mtplugin.CodeRateLimited) {
+					t.Fatalf("真实限流优先：%v", err)
+				}
+			} else if err != nil || len(res.Bars) < 2 {
+				t.Fatalf("应读到第 3.6 秒返回的当日分钟线：%v", err)
+			}
+		})
 	}
 }

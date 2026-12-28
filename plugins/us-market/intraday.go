@@ -39,7 +39,7 @@ func usableBackup(bars []intradayBar, minutes int, now, to time.Time) bool {
 	return bars[len(bars)-1].T >= earliest
 }
 
-func (s *service) minuteError(yahoo, backup error) error {
+func (s *service) minuteRateLimit() error {
 	// 两个源都可能 429；先查真实限流（含冷却中的短路），再看本地令牌。
 	for _, u := range []*upstream{s.yahoo, s.emHis} {
 		u.mu.Lock()
@@ -49,6 +49,10 @@ func (s *service) minuteError(yahoo, backup error) error {
 			return mtplugin.RateLimited("美股分钟线：上游限流", int((left+time.Second-1)/time.Second), u.host)
 		}
 	}
+	return nil
+}
+
+func minuteError(yahoo, backup error) error {
 	if errors.Is(yahoo, errLimited) {
 		return barsError("美股分钟线", yahoo, backupErr{"东财", backup})
 	}
