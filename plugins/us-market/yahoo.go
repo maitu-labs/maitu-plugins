@@ -220,32 +220,42 @@ func (s *service) yahooQuote(ctx context.Context, sym string, maxAge time.Durati
 		s.yahooMu.Unlock()
 		return e.q, e.bars, nil
 	}
-	if fl, ok := s.yahooFlights[sym]; ok {
-		s.yahooMu.Unlock()
-		select {
-		case <-fl.done:
-			return fl.q, fl.bars, fl.err
-		case <-ctx.Done():
-			return quote{}, nil, ctx.Err()
-		}
+	fl := s.yahooFlights[sym]
+	if fl == nil && ctx.Err() == nil {
+		fl = &yahooFlight{done: make(chan struct{}), err: errInternal}
+		s.yahooFlights[sym] = fl
+		// 请求由报价和分时共享，仍受令牌和 HTTP 超时约束。先来的调用方也只取消自己的等待。
+		go s.runYahooQuote(context.WithoutCancel(ctx), sym, fl)
 	}
-	fl := &yahooFlight{done: make(chan struct{}), err: errInternal} // 取数 panic 时等的人拿到 errInternal，不会一直等
-	s.yahooFlights[sym] = fl
 	s.yahooMu.Unlock()
+	if fl == nil {
+		return quote{}, nil, ctx.Err()
+	}
+	select {
+	case <-fl.done:
+		return fl.q, fl.bars, fl.err
+	case <-ctx.Done():
+		return quote{}, nil, ctx.Err()
+	}
+}
+
+func (s *service) runYahooQuote(ctx context.Context, sym string, fl *yahooFlight) {
 	defer func() {
+		if recover() != nil {
+			fl.err = errInternal
+		}
 		s.yahooMu.Lock()
 		delete(s.yahooFlights, sym)
 		if fl.err == nil {
 			if len(s.yahooCache) > 200 {
 				clear(s.yahooCache)
 			}
-			s.yahooCache[sym] = yahooCacheEntry{at: now, q: fl.q, bars: fl.bars}
+			s.yahooCache[sym] = yahooCacheEntry{at: s.f.now(), q: fl.q, bars: fl.bars}
 		}
 		s.yahooMu.Unlock()
 		close(fl.done)
 	}()
 	fl.q, fl.bars, fl.err = s.fetchYahooQuote(ctx, sym)
-	return fl.q, fl.bars, fl.err
 }
 
 func (s *service) fetchYahooQuote(ctx context.Context, sym string) (quote, []ohlcv, error) {
