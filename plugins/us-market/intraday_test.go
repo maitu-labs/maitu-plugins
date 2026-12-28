@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -143,16 +144,6 @@ func TestMinuteFetchCancellation(t *testing.T) {
 	}
 }
 
-func TestIntradayUpstreamLimitIsNotQueue(t *testing.T) {
-	f, s, _ := testService(t, regularNow, nil)
-	s.venues.learn("AAPL", venueNasdaq)
-	f.set("yahoo", http.StatusTooManyRequests)
-	f.set("emh", http.StatusBadGateway)
-	if _, err := s.intraday(t.Context(), currentMinutes()); !isCode(err, mtplugin.CodeRateLimited) {
-		t.Fatalf("上游限流不能提示快速重试：%v", err)
-	}
-}
-
 func TestSlowYahooQuoteCacheStartsOnArrival(t *testing.T) {
 	f, s, _ := testService(t, regularNow, nil)
 	start := time.Now()
@@ -212,76 +203,99 @@ func TestMinuteFallbackFilteredAndFresh(t *testing.T) {
 	}
 }
 
-func TestMinuteRateLimitBeforeQueue(t *testing.T) {
-	for _, period := range []string{"1m", "5m", "post"} {
-		for _, limited := range []string{"yahoo", "emh"} {
-			t.Run(period+"/"+limited, func(t *testing.T) {
-				req, now := currentMinutes(), regularNow
-				if period == "post" {
-					now = time.Date(2026, 12, 17, 21, 30, 0, 0, time.UTC)
-					req.To = now.Add(-30 * time.Minute).UnixMilli()
-				} else {
-					req.Period = period
-				}
-				f, s, clock := testService(t, now, nil)
-				s.venues.learn("AAPL", venueNasdaq)
-				f.set(limited, http.StatusTooManyRequests)
-				other := s.yahoo
-				if limited == "yahoo" {
-					other = s.emHis
-				}
-				other.limiter = mtplugin.NewLimiter(1, 1)
-				other.limiter.Allow()
-				for attempt := range 2 {
-					_, err := s.intraday(t.Context(), req)
-					if !isCode(err, mtplugin.CodeRateLimited) {
-						t.Errorf("第 %d 次：429 及其冷却不能快速重试：%v", attempt+1, err)
-					}
-					clock.add(3 * time.Second)
-				}
-				if f.hitsOf(limited) != 1 {
-					t.Errorf("冷却期重复请求 %s", limited)
-				}
-			})
-		}
-	}
-}
-
-func TestMinuteRechecksLateYahoo(t *testing.T) {
+func TestMinuteLimitFallback(t *testing.T) {
+	const (
+		local   = 0  // 本地令牌不足
+		late    = -1 // 东财返回前 Yahoo 报价已落缓存
+		pending = -2 // 东财返回时 Yahoo 报价仍在途
+	)
 	for _, tc := range []struct {
-		name   string
-		status int
-	}{{"备用源失败", 503}, {"备用源空包", 200}, {"备用源限流", 429}} {
+		name, period string
+		yahoo, em    int
+		code, retry  int
+	}{
+		{"缓存优先于东财限流", "1m", late, 429, 0, 0},
+		{"缓存优先于东财失败", "1m", late, 503, 0, 0},
+		{"缓存优先于东财空包", "1m", late, 200, 0, 0},
+		{"双限流取较短的 Yahoo", "5m", 429, 429, mtplugin.CodeRateLimited, 120},
+		{"双限流取较短的东财", "60m", 429, 429, mtplugin.CodeRateLimited, 60},
+		{"东财限流 Yahoo 在途", "1m", pending, 429, mtplugin.CodeServerError, 3},
+		{"东财限流 Yahoo 排队", "5m", local, 429, mtplugin.CodeServerError, 3},
+		{"东财限流 Yahoo 失败", "post", 503, 429, mtplugin.CodeServerError, 0},
+		{"Yahoo 限流东财排队", "post", 429, local, mtplugin.CodeServerError, 3},
+		{"Yahoo 限流东财失败", "60m", 429, 503, mtplugin.CodeServerError, 0},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f, s, _ := testService(t, regularNow, nil)
+			req, now := currentMinutes(), regularNow
+			if tc.period == "post" {
+				now = time.Date(2026, 12, 17, 21, 30, 0, 0, time.UTC)
+				req.To = now.Add(-30 * time.Minute).UnixMilli()
+			} else {
+				req.Period = tc.period
+			}
+			f, s, clock := testService(t, now, nil)
 			s.venues.learn("AAPL", venueNasdaq)
-			f.yahoo = func(w http.ResponseWriter, sym string, _ url.Values) {
-				time.Sleep(3600 * time.Millisecond)
-				f.yahooQuote(w, sym)
+			if tc.retry == 60 {
+				s.emHis.cooldown = time.Minute
 			}
-			f.emh = `{"data":{"klines":[]}}`
-			if tc.status != 200 {
-				f.set("emh", tc.status)
-			}
-			transport := s.f.client.Transport
-			s.f.client.Transport = minuteTransport(func(r *http.Request) (*http.Response, error) {
-				if r.URL.Path == "/api/qt/stock/kline/get" {
-					time.Sleep(time.Second)
+			for key, status := range map[string]int{"yahoo": tc.yahoo, "emh": tc.em} {
+				switch status {
+				case local:
+					u := s.yahoo
+					if key == "emh" {
+						u = s.emHis
+					}
+					u.limiter = mtplugin.NewLimiter(1, 1)
+					u.limiter.Allow()
+				case late, pending:
+					f.yahoo = func(w http.ResponseWriter, sym string, _ url.Values) {
+						time.Sleep(3600 * time.Millisecond)
+						f.yahooQuote(w, sym)
+					}
+				case http.StatusOK:
+					f.emh = `{"data":{"klines":[]}}`
+				default:
+					f.set(key, status)
 				}
-				return transport.RoundTrip(r)
-			})
-			start := time.Now()
-			res, err := s.intraday(t.Context(), currentMinutes())
-			t.Logf("用时 %v，分钟线 %d 根", time.Since(start), len(res.Bars))
-			if f.hitsOf("yahoo") != 1 || f.hitsOf("emh") != 1 {
-				t.Fatal("复查只读缓存，不能再次请求")
 			}
-			if tc.status == 429 {
-				if !isCode(err, mtplugin.CodeRateLimited) {
-					t.Fatalf("真实限流优先：%v", err)
+			if tc.yahoo == late {
+				transport := s.f.client.Transport
+				s.f.client.Transport = minuteTransport(func(r *http.Request) (*http.Response, error) {
+					if r.URL.Path == "/api/qt/stock/kline/get" {
+						time.Sleep(time.Second)
+					}
+					return transport.RoundTrip(r)
+				})
+			}
+			for attempt := range 2 {
+				res, err := s.intraday(t.Context(), req)
+				if tc.code == 0 {
+					if err != nil || len(res.Bars) < 2 {
+						t.Fatalf("应复用 3.6 秒到达的分时：%v", err)
+					}
+					break
 				}
-			} else if err != nil || len(res.Bars) < 2 {
-				t.Fatalf("应读到第 3.6 秒返回的当日分钟线：%v", err)
+				var rpc *mtplugin.Error
+				if !errors.As(err, &rpc) || rpc.Code != tc.code {
+					t.Fatalf("第 %d 次应返回 %d，得到 %v", attempt+1, tc.code, err)
+				}
+				want := tc.retry
+				if tc.code == mtplugin.CodeRateLimited {
+					want -= attempt * 3
+				}
+				var data mtplugin.RateLimitedData
+				if json.Unmarshal(mustJSON(t, rpc.Data), &data) != nil || data.RetryAfterSec != want || (want == 0 && rpc.Data != nil) {
+					t.Fatalf("应等待 %d 秒，实际 %v", want, rpc.Data)
+				}
+				if tc.yahoo == pending {
+					break
+				}
+				clock.add(3 * time.Second)
+			}
+			for key, status := range map[string]int{"yahoo": tc.yahoo, "emh": tc.em} {
+				if (status == 429 || tc.yahoo == late) && f.hitsOf(key) != 1 {
+					t.Errorf("冷却或读缓存不应重发 %s：%d 次", key, f.hitsOf(key))
+				}
 			}
 		})
 	}

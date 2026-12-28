@@ -230,7 +230,7 @@ func TestResearchOutOfTokensStaysRetryable(t *testing.T) {
 	}
 }
 
-// 等额度时写出备用源的错。分钟线传递真实 429，日线保持原规则。
+// 等额度时写出备用源的错。分钟线只有一个源限流时不冷却整个方法，日线保持原规则。
 func TestBackupFailureIsReported(t *testing.T) {
 	open := time.Date(2026, 12, 17, 14, 30, 0, 0, time.UTC)
 	call := func(s *service) (error, error) {
@@ -255,8 +255,8 @@ func TestBackupFailureIsReported(t *testing.T) {
 	f.set("tk", http.StatusBadGateway)
 	f.set("yahoo", http.StatusTooManyRequests)
 	err1, err2 = call(s)
-	if !isCode(err1, mtplugin.CodeRateLimited) || !isCode(err2, mtplugin.CodeUpstreamUnavailable) {
-		t.Errorf("Yahoo 429：分钟线应回 -32029，日线应回 -32003：%v %v", err1, err2)
+	if !isCode(err1, mtplugin.CodeServerError) || !isCode(err2, mtplugin.CodeUpstreamUnavailable) {
+		t.Errorf("Yahoo 429：分钟线应回 -32000，日线应回 -32003：%v %v", err1, err2)
 	}
 }
 

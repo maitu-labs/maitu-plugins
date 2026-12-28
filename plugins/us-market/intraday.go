@@ -39,25 +39,29 @@ func usableBackup(bars []intradayBar, minutes int, now, to time.Time) bool {
 	return bars[len(bars)-1].T >= earliest
 }
 
-func (s *service) minuteRateLimit() error {
-	// 两个源都可能 429；先查真实限流（含冷却中的短路），再看本地令牌。
-	for _, u := range []*upstream{s.yahoo, s.emHis} {
+func (s *service) minuteError(yahoo, backup error, pending bool) error {
+	// 单源 429 由各自熔断器拦住；只有两边都限流时才让宿主暂停整个分钟线方法。
+	now := s.f.now()
+	remaining := func(u *upstream) time.Duration {
 		u.mu.Lock()
-		until := u.limitedUntil
-		u.mu.Unlock()
-		if left := until.Sub(s.f.now()); left > 0 {
-			return mtplugin.RateLimited("美股分钟线：上游限流", int((left+time.Second-1)/time.Second), u.host)
-		}
+		defer u.mu.Unlock()
+		return u.limitedUntil.Sub(now)
 	}
-	return nil
-}
-
-func minuteError(yahoo, backup error) error {
-	if errors.Is(yahoo, errLimited) {
+	y, em := remaining(s.yahoo), remaining(s.emHis)
+	if left := min(y, em); left > 0 {
+		return mtplugin.RateLimited("美股分钟线：上游限流", int((left+time.Second-1)/time.Second), "")
+	}
+	if y <= 0 && pending {
+		return mtplugin.NewError(mtplugin.CodeServerError, "美股分钟线：正在等 Yahoo 报价", map[string]int{"retryAfterSec": 3})
+	}
+	if y <= 0 && errors.Is(yahoo, errLimited) {
 		return barsError("美股分钟线", yahoo, backupErr{"东财", backup})
 	}
-	if errors.Is(backup, errLimited) {
+	if em <= 0 && errors.Is(backup, errLimited) {
 		return mtplugin.NewError(mtplugin.CodeServerError, "美股分钟线：正在等东财的额度", map[string]int{"retryAfterSec": 3})
+	}
+	if y > 0 || em > 0 {
+		return mtplugin.NewError(mtplugin.CodeServerError, "美股分钟线暂未取到", nil)
 	}
 	if backup == nil || errors.Is(yahoo, context.DeadlineExceeded) || errors.Is(backup, context.DeadlineExceeded) {
 		return mtplugin.NewError(mtplugin.CodeServerError, "美股分钟线暂未取到，稍后重试", nil)

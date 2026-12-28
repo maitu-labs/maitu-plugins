@@ -240,28 +240,26 @@ func (s *service) intraday(ctx context.Context, req intradayParams) (intradayRes
 		bars, backup = s.emIntraday(ctx, sym, mins, from, to)
 	}
 	res = filterMinutes(req, bars)
-	if err == nil || (backup == nil && usableBackup(res.Bars, mins, now, to)) {
+	if err == nil {
 		return res, nil
 	}
-	if limited := s.minuteRateLimit(); limited != nil {
-		return intradayResult{}, limited
-	}
+	pending := false
 	// 等东财期间，共享报价可能已完成。只看一次，不再向 Yahoo 发请求。
 	if mins == 1 && nyDate(from) == nyDate(to) && nyDate(to) == latestSessionDate(now) {
 		s.yahooMu.Lock()
 		cached, hit := s.yahooCache[sym]
-		pending := s.yahooFlights[sym] != nil
+		pending = s.yahooFlights[sym] != nil
 		s.yahooMu.Unlock()
 		if hit && s.f.now().Sub(cached.at) < yahooQuoteTTL {
 			if recent := filterMinutes(req, regularBars(cached.bars)); len(recent.Bars) > 0 {
 				return recent, nil
 			}
 		}
-		if pending {
-			return intradayResult{}, mtplugin.NewError(mtplugin.CodeServerError, "美股分钟线：正在等 Yahoo 报价", map[string]int{"retryAfterSec": 3})
-		}
 	}
-	return intradayResult{}, minuteError(err, backup)
+	if backup == nil && usableBackup(res.Bars, mins, now, to) {
+		return res, nil
+	}
+	return intradayResult{}, s.minuteError(err, backup, pending)
 }
 
 func filterMinutes(req intradayParams, bars []intradayBar) intradayResult {
