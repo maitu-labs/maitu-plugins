@@ -229,6 +229,8 @@ func (s *service) intraday(ctx context.Context, req intradayParams) (intradayRes
 	if !to.After(from) {
 		return res, nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, intradayWait)
+	defer cancel()
 	var bars []intradayBar
 	if req.Period == "1m" && sessionAt(now) == sessRegular && nyDate(from) == nyDate(now) && nyDate(to) == nyDate(now) {
 		var err error
@@ -239,7 +241,6 @@ func (s *service) intraday(ctx context.Context, req intradayParams) (intradayRes
 	} else if cached, hit := s.sessionMinutes(ctx, sym, req.Period, from, to); hit {
 		bars = cached
 	} else {
-		ctx = patientFor(ctx, intradayWait)
 		var err error
 		if bars, err = s.yahooIntraday(ctx, sym, req.Period, from, to); err != nil {
 			s.p.Logf("Yahoo 分钟线失败，改用东财：%v", err)

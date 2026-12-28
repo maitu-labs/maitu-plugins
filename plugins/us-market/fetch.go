@@ -23,8 +23,8 @@ const (
 	limiterWait = 3 * time.Second
 	// patientWait 是 K 线、清单这类不赶时间的请求等令牌的上限（宿主单次调用 60 秒超时）。
 	patientWait = 25 * time.Second
-	// intradayWait 是分钟 K 等令牌的上限：宿主只等 20 秒，等不到要留时间换备用源。
-	intradayWait = 12 * time.Second
+	// intradayWait 是分钟 K 单次调用的总时限，含备用源。
+	intradayWait = 5 * time.Second
 	// quoteTokenWait：各源的额度都用完时，报价最多再等这么久（宿主只等 10 秒）。
 	quoteTokenWait = 8 * time.Second
 )
@@ -148,8 +148,8 @@ func (f *fetcher) fetchRaw(ctx context.Context, client *http.Client, u *upstream
 	if errors.Is(err, errInvalidProxy) {
 		return 0, nil, errInvalidProxy // 本地配置错误不计入上游熔断。
 	}
-	if err != nil && ctx.Err() != nil {
-		return 0, nil, ctx.Err() // 另一源已先返回，主动取消不计入熔断。
+	if errors.Is(err, context.Canceled) && ctx.Err() == context.Canceled {
+		return 0, nil, ctx.Err() // 主动取消不计入熔断，超时仍是失败。
 	}
 	if err != nil {
 		f.health.Record(u.host, 0, elapsed, err)
@@ -158,7 +158,7 @@ func (f *fetcher) fetchRaw(ctx context.Context, client *http.Client, u *upstream
 	}
 	defer resp.Body.Close()
 	body, rerr := io.ReadAll(io.LimitReader(resp.Body, maxBody))
-	if rerr != nil && ctx.Err() != nil {
+	if resp.StatusCode == http.StatusOK && errors.Is(rerr, context.Canceled) && ctx.Err() == context.Canceled {
 		return 0, nil, ctx.Err()
 	}
 	f.health.Record(u.host, resp.StatusCode, elapsed, rerr)
