@@ -148,6 +148,9 @@ func (f *fetcher) fetchRaw(ctx context.Context, client *http.Client, u *upstream
 	if errors.Is(err, errInvalidProxy) {
 		return 0, nil, errInvalidProxy // 本地配置错误不计入上游熔断。
 	}
+	if err != nil && ctx.Err() != nil {
+		return 0, nil, ctx.Err() // 另一源已先返回，主动取消不计入熔断。
+	}
 	if err != nil {
 		f.health.Record(u.host, 0, elapsed, err)
 		f.fail(u, 0)
@@ -155,6 +158,9 @@ func (f *fetcher) fetchRaw(ctx context.Context, client *http.Client, u *upstream
 	}
 	defer resp.Body.Close()
 	body, rerr := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	if rerr != nil && ctx.Err() != nil {
+		return 0, nil, ctx.Err()
+	}
 	f.health.Record(u.host, resp.StatusCode, elapsed, rerr)
 	if rerr != nil {
 		if resp.StatusCode != http.StatusOK {

@@ -176,7 +176,7 @@ func barsError(what string, yahoo error, backups ...backupErr) error {
 		if len(failed) > 0 {
 			msg += "（备用源也没取到，" + strings.Join(failed, "；") + "）"
 		}
-		return mtplugin.NewError(mtplugin.CodeServerError, msg, nil)
+		return mtplugin.NewError(mtplugin.CodeServerError, msg, map[string]int{"retryAfterSec": 3})
 	}
 	return asRPCError(what, fmt.Errorf("Yahoo：%v；%s", yahoo, strings.Join(all, "；")))
 }
@@ -229,8 +229,16 @@ func (s *service) intraday(ctx context.Context, req intradayParams) (intradayRes
 	if !to.After(from) {
 		return res, nil
 	}
-	bars, ok := s.sessionMinutes(ctx, sym, req.Period, from, to)
-	if !ok {
+	var bars []intradayBar
+	if req.Period == "1m" && sessionAt(now) == sessRegular && nyDate(from) == nyDate(now) && nyDate(to) == nyDate(now) {
+		var err error
+		bars, err = s.liveMinutes(ctx, sym, from, to)
+		if err != nil {
+			return intradayResult{}, err
+		}
+	} else if cached, hit := s.sessionMinutes(ctx, sym, req.Period, from, to); hit {
+		bars = cached
+	} else {
 		ctx = patientFor(ctx, intradayWait)
 		var err error
 		if bars, err = s.yahooIntraday(ctx, sym, req.Period, from, to); err != nil {
