@@ -156,9 +156,7 @@ type backupErr struct {
 	err  error
 }
 
-// barsError 是 K 线几个源都没取到时的错误。Yahoo 只是额度用完时报普通错误（几秒后就有，见 errLimited），
-// 备用源真的出错也写进说明；其余情况报“上游不可用”，不带上 Yahoo 的错误类型——
-// 按 429 报成限流的话，宿主会把整个插件冷却几分钟，连报价一起停。
+// barsError 汇总取数失败的原因。分钟线在调用前单独处理上游 429 和冷却。
 func barsError(what string, yahoo error, backups ...backupErr) error {
 	var all, failed []string
 	for _, b := range backups {
@@ -231,23 +229,17 @@ func (s *service) intraday(ctx context.Context, req intradayParams) (intradayRes
 	}
 	ctx, cancel := context.WithTimeout(ctx, intradayWait)
 	defer cancel()
-	var bars []intradayBar
-	if req.Period == "1m" && sessionAt(now) == sessRegular && nyDate(from) == nyDate(now) && nyDate(to) == nyDate(now) {
-		var err error
-		bars, err = s.liveMinutes(ctx, sym, from, to)
-		if err != nil {
-			return intradayResult{}, err
+	yctx, stop := context.WithTimeout(ctx, limiterWait)
+	bars, err := s.yahooMinutes(yctx, sym, req.Period, now, from, to)
+	stop()
+	if err != nil {
+		if ctx.Err() != nil {
+			return intradayResult{}, ctx.Err()
 		}
-	} else if cached, hit := s.sessionMinutes(ctx, sym, req.Period, from, to); hit {
-		bars = cached
-	} else {
-		var err error
-		if bars, err = s.yahooIntraday(ctx, sym, req.Period, from, to); err != nil {
-			s.p.Logf("Yahoo 分钟线失败，改用东财：%v", err)
-			var e2 error
-			if bars, e2 = s.emIntraday(ctx, sym, mins, from, to); e2 != nil {
-				return intradayResult{}, barsError("美股分钟线", err, backupErr{"东财", e2})
-			}
+		var backup error
+		bars, backup = s.emIntraday(ctx, sym, mins, from, to)
+		if backup != nil {
+			return intradayResult{}, s.minuteError(err, backup)
 		}
 	}
 	by := map[int64]intradayBar{}
@@ -266,6 +258,9 @@ func (s *service) intraday(ctx context.Context, req intradayParams) (intradayRes
 	if len(res.Bars) > maxIntradayBars {
 		res.Bars = res.Bars[len(res.Bars)-maxIntradayBars:]
 	}
+	if err != nil && !usableBackup(res.Bars, mins, now, to) {
+		return intradayResult{}, s.minuteError(err, nil)
+	}
 	return res, nil
 }
 
@@ -275,26 +270,6 @@ func (s *service) yahooIntraday(ctx context.Context, sym, period string, from, t
 		return nil, err
 	}
 	return regularBars(r.bars()), nil
-}
-
-// sessionMinutes 用报价那次请求带回的当天 1 分钟线回答“当天分时”：看盘页的报价和分时几乎同时来，合起来只打一次 Yahoo。
-// 只在请求的是最近一场时合用，更早的日子直接按区间取。最近一场就是美东今天时，没有报价也由这里先取；
-// 盘前、周末、节假日则只用刚取过或正在取的报价，不为分时另取——单看分时在任何时候都只打一次。
-// 取不到、日期对不上时 ok 为 false，照旧单独请求。
-func (s *service) sessionMinutes(ctx context.Context, sym, period string, from, to time.Time) ([]intradayBar, bool) {
-	now := s.f.now()
-	latest := latestSessionDate(now)
-	if period != "1m" || nyDate(from) != latest || nyDate(to) != latest {
-		return nil, false
-	}
-	if latest != nyDate(now) && !s.yahooQuoteInHand(sym, yahooQuoteTTL) {
-		return nil, false
-	}
-	_, src, err := s.yahooQuote(ctx, sym, yahooQuoteTTL)
-	if err != nil || len(src) == 0 || nyDate(time.Unix(src[0].T, 0)) != nyDate(from) {
-		return nil, false
-	}
-	return regularBars(src), true
 }
 
 // regularBars 把 Yahoo 的分钟线换成协议格式：去掉盘中的实时点，收盘竞价并进最后一根。

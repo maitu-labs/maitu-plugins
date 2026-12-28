@@ -230,8 +230,7 @@ func TestResearchOutOfTokensStaysRetryable(t *testing.T) {
 	}
 }
 
-// 分钟线、日线的备用源真的出错：Yahoo 在等额度时，说明里要写出备用源的错；Yahoo 自己 429 时仍按“上游不可用”报，
-// 不能报 -32029——宿主会把整个插件冷却 5 分钟，连报价一起停。
+// 等额度时写出备用源的错。分钟线传递真实 429，日线保持原规则。
 func TestBackupFailureIsReported(t *testing.T) {
 	open := time.Date(2026, 12, 17, 14, 30, 0, 0, time.UTC)
 	call := func(s *service) (error, error) {
@@ -256,10 +255,8 @@ func TestBackupFailureIsReported(t *testing.T) {
 	f.set("tk", http.StatusBadGateway)
 	f.set("yahoo", http.StatusTooManyRequests)
 	err1, err2 = call(s)
-	for i, err := range []error{err1, err2} {
-		if !isCode(err, mtplugin.CodeUpstreamUnavailable) {
-			t.Errorf("第 %d 个：Yahoo 429 且备用源失败应回 -32003：%v", i+1, err)
-		}
+	if !isCode(err1, mtplugin.CodeRateLimited) || !isCode(err2, mtplugin.CodeUpstreamUnavailable) {
+		t.Errorf("Yahoo 429：分钟线应回 -32029，日线应回 -32003：%v %v", err1, err2)
 	}
 }
 

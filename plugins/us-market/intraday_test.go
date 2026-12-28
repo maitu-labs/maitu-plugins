@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -145,5 +146,99 @@ func TestIntradayUpstreamLimitIsNotQueue(t *testing.T) {
 	f.set("emh", http.StatusBadGateway)
 	if _, err := s.intraday(t.Context(), currentMinutes()); !isCode(err, mtplugin.CodeRateLimited) {
 		t.Fatalf("上游限流不能提示快速重试：%v", err)
+	}
+}
+
+func TestSlowYahooQuoteCacheStartsOnArrival(t *testing.T) {
+	f, s, _ := testService(t, regularNow, nil)
+	start := time.Now()
+	s.f.now = func() time.Time { return regularNow.Add(time.Since(start)) }
+	f.yahoo = func(w http.ResponseWriter, sym string, _ url.Values) {
+		if f.hitsOf("yahoo") == 1 {
+			time.Sleep(yahooQuoteTTL + 100*time.Millisecond)
+		}
+		f.yahooQuote(w, sym)
+	}
+	q, _, err := s.yahooQuote(t.Context(), "AAPL", yahooQuoteTTL)
+	if err != nil || q.TS != regularNow.Add(-2*time.Second).UnixMilli() {
+		t.Fatalf("成交时间不应跟着缓存时间变化：%v %v", q, err)
+	}
+	res, err := s.intraday(t.Context(), currentMinutes())
+	if err != nil || len(res.Bars) == 0 || f.hitsOf("yahoo") != 1 {
+		t.Fatalf("慢请求完成后分时应命中缓存：%v 次，%v", f.hitsOf("yahoo"), err)
+	}
+}
+
+func TestMinuteFallbackFilteredAndFresh(t *testing.T) {
+	for _, tc := range []struct {
+		name, period, line string
+		post, want         bool
+	}{
+		{"五分钟空包", "5m", "", false, false},
+		{"盘后一分钟空包", "1m", "", true, false},
+		{"盘后过滤后为空", "1m", "2026-12-18 05:00,0,0,0,0,2,9", true, false},
+		{"盘中五分钟落后一小时", "5m", "2026-12-17 22:35,1,1,1,1,2,9", false, false},
+		{"盘后一分钟落后一小时", "1m", "2026-12-18 04:01,1,1,1,1,2,9", true, false},
+		{"盘后一分钟收盘", "1m", "2026-12-18 05:00,1,1,1,1,2,9", true, true},
+		{"盘中五分钟刚收", "5m", "2026-12-17 23:30,1,1,1,1,2,9", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, now := currentMinutes(), regularNow
+			req.Period = tc.period
+			if tc.post {
+				now = time.Date(2026, 12, 17, 21, 30, 0, 0, time.UTC)
+				req.To = now.Add(-30 * time.Minute).UnixMilli()
+			}
+			f, s, _ := testService(t, now, nil)
+			s.venues.learn("AAPL", venueNasdaq)
+			f.set("yahoo", http.StatusBadGateway)
+			f.emh = `{"data":{"klines":["` + tc.line + `"]}}`
+			res, err := s.intraday(t.Context(), req)
+			if tc.want {
+				if err != nil || len(res.Bars) != 1 {
+					t.Fatalf("应采用备用源：%v %v", res, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "稍后重试") || len(res.Bars) > 0 {
+				t.Fatalf("不可用的备用源不能缓存成功：%v %v", res, err)
+			}
+			if f.hitsOf("yahoo") != 1 {
+				t.Errorf("主源失败不应重复询问：%d", f.hitsOf("yahoo"))
+			}
+		})
+	}
+}
+
+func TestMinuteRateLimitBeforeQueue(t *testing.T) {
+	for _, period := range []string{"1m", "5m", "post"} {
+		for _, limited := range []string{"yahoo", "emh"} {
+			t.Run(period+"/"+limited, func(t *testing.T) {
+				req, now := currentMinutes(), regularNow
+				if period == "post" {
+					now = time.Date(2026, 12, 17, 21, 30, 0, 0, time.UTC)
+					req.To = now.Add(-30 * time.Minute).UnixMilli()
+				} else {
+					req.Period = period
+				}
+				f, s, clock := testService(t, now, nil)
+				s.venues.learn("AAPL", venueNasdaq)
+				f.set(limited, http.StatusTooManyRequests)
+				other := s.yahoo
+				if limited == "yahoo" {
+					other = s.emHis
+				}
+				other.limiter = mtplugin.NewLimiter(1, 1)
+				other.limiter.Allow()
+				for attempt := range 2 {
+					_, err := s.intraday(t.Context(), req)
+					if !isCode(err, mtplugin.CodeRateLimited) {
+						t.Errorf("第 %d 次：429 及其冷却不能快速重试：%v", attempt+1, err)
+					}
+					clock.add(3 * time.Second)
+				}
+				if f.hitsOf(limited) != 1 {
+					t.Errorf("冷却期重复请求 %s", limited)
+				}
+			})
+		}
 	}
 }

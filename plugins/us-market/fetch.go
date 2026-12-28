@@ -50,6 +50,7 @@ type upstream struct {
 
 	mu            sync.Mutex
 	fails         int
+	limitedUntil  time.Time // 只记 HTTP 429，分钟线需区分上游限流和本地排队。
 	cooldownUntil time.Time // 按 fetcher.now 计；health.check 里的冷却到期时间只用于展示
 }
 
@@ -194,6 +195,9 @@ func (f *fetcher) fail(u *upstream, status int) {
 		u.mu.Lock()
 		u.fails = 0
 		u.cooldownUntil = f.now().Add(u.cooldown)
+		if status == http.StatusTooManyRequests {
+			u.limitedUntil = u.cooldownUntil
+		}
 		u.mu.Unlock()
 		f.health.Cooldown(u.host, time.Now().Add(u.cooldown))
 		if f.logf != nil {

@@ -225,7 +225,7 @@ func (s *service) yahooQuote(ctx context.Context, sym string, maxAge time.Durati
 		fl = &yahooFlight{done: make(chan struct{}), err: errInternal}
 		s.yahooFlights[sym] = fl
 		// 请求由报价和分时共享，仍受令牌和 HTTP 超时约束。先来的调用方也只取消自己的等待。
-		go s.runYahooQuote(context.WithoutCancel(ctx), sym, now, fl)
+		go s.runYahooQuote(context.WithoutCancel(ctx), sym, fl)
 	}
 	s.yahooMu.Unlock()
 	if fl == nil {
@@ -239,7 +239,7 @@ func (s *service) yahooQuote(ctx context.Context, sym string, maxAge time.Durati
 	}
 }
 
-func (s *service) runYahooQuote(ctx context.Context, sym string, now time.Time, fl *yahooFlight) {
+func (s *service) runYahooQuote(ctx context.Context, sym string, fl *yahooFlight) {
 	defer func() {
 		if recover() != nil {
 			fl.err = errInternal
@@ -250,7 +250,7 @@ func (s *service) runYahooQuote(ctx context.Context, sym string, now time.Time, 
 			if len(s.yahooCache) > 200 {
 				clear(s.yahooCache)
 			}
-			s.yahooCache[sym] = yahooCacheEntry{at: now, q: fl.q, bars: fl.bars}
+			s.yahooCache[sym] = yahooCacheEntry{at: s.f.now(), q: fl.q, bars: fl.bars}
 		}
 		s.yahooMu.Unlock()
 		close(fl.done)
